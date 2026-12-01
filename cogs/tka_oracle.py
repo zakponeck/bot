@@ -46,10 +46,12 @@ BASE_URL = "https://api.whiteoutstats.com/v1"
 DEFAULT_KID = 2087
 CACHE_TTL = 600  # 10 minutos, igual que el follow-up gratis de Whiteout Stats
 MIN_INTERVAL = 1.1  # ~55 consultas/min, por debajo del límite gratis (60/min)
-# La llamada no debe colgar el comando: 30 s en total es más que suficiente
-# para Whiteout Stats (sin llave responde en ~1 s; /jugador con llave, en
-# segundos) y un error a los 30 s es mejor que un "pensando..." infinito.
-HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10)
+# La llamada no debe colgar el comando: 75 s en total cubre un `wait=60`
+# de Whiteout Stats (la búsqueda en vivo de un jugador) más el margen
+# de la red; un error a los 75 s es mejor que un "pensando..." infinito.
+# Las interacciones diferidas de Discord aguantan minutos, así que una
+# espera de 60 s no rompe el comando.
+HTTP_TIMEOUT = aiohttp.ClientTimeout(total=75, connect=10)
 BLUE = 0x006EFF
 ACCENT = 0x00C8FF
 DARK = 0x0A1830
@@ -128,6 +130,9 @@ I18N = {
         "equipo_no_file": "No se pudo dibujar la tarjeta de equipo (faltan los iconos en el bot). La tarjeta de texto sí salió arriba.",
         "arena_no_data_t": "Sin datos de arena",
         "arena_no_data_x": "Whiteout Stats no tiene el equipo de arena de **{name}** (FID `{fid}`). Eso pasa cuando su alineación todavía no se ha escaneado, o cuando el jugador la tiene oculta. No invento héroes ni equipo: inténtalo de nuevo en un rato, o prueba con otro jugador.",
+        "retry_hint": "Whiteout Stats está escaneando a este jugador: inténtalo de nuevo en {when}.",
+        "data_age": "Datos de hace {age}.",
+        "dur_s": "{n} s", "dur_m": "{n} min", "dur_h": "{n} h",
         "arena_img_title": "ARENA LINEUP",
         "arena_caption": "⚔️ Arena Lineup de **{name}** • Estado {kid} • Laberinto {lab} • FID `{fid}`",
         "arena_fail_t": "No se pudo armar la tarjeta de arena",
@@ -274,6 +279,9 @@ I18N = {
         "equipo_no_file": "Could not draw the gear card (the icons are missing in the bot). The text card above did come out.",
         "arena_no_data_t": "No arena data",
         "arena_no_data_x": "Whiteout Stats has no arena lineup for **{name}** (FID `{fid}`). That happens when their lineup has not been scanned yet, or when the player keeps it hidden. I do not make up heroes or gear: try again in a while, or try another player.",
+        "retry_hint": "Whiteout Stats is still scanning this player: try again in {when}.",
+        "data_age": "Data from {age} ago.",
+        "dur_s": "{n} s", "dur_m": "{n} min", "dur_h": "{n} h",
         "arena_img_title": "ARENA LINEUP",
         "arena_caption": "⚔️ Arena Lineup of **{name}** • State {kid} • Labyrinth {lab} • FID `{fid}`",
         "arena_fail_t": "Could not build the arena card",
@@ -420,6 +428,9 @@ I18N = {
         "equipo_no_file": "Nie udało się narysować karty ekwipunku (w bocie brakuje ikon). Karta tekstowa powyżej się ukazała.",
         "arena_no_data_t": "Brak danych z areny",
         "arena_no_data_x": "Whiteout Stats nie ma składu areny dla gracza **{name}** (FID `{fid}`). Dzieje się tak, gdy jego skład nie został jeszcze zeskanowany albo gdy gracz go ukrywa. Nie wymyślam bohaterów ani ekwipunku: spróbuj ponownie za chwilę albo spróbuj innego gracza.",
+        "retry_hint": "Whiteout Stats wciąż skanuje tego gracza: spróbuj ponownie za {when}.",
+        "data_age": "Dane sprzed {age}.",
+        "dur_s": "{n} s", "dur_m": "{n} min", "dur_h": "{n} godz.",
         "arena_img_title": "ARENA LINEUP",
         "arena_caption": "⚔️ Skład Areny: **{name}** • Stan {kid} • Labirynt {lab} • FID `{fid}`",
         "arena_fail_t": "Nie udało się utworzyć karty areny",
@@ -513,6 +524,54 @@ def _t(lang: str, key: str, **kw) -> str:
     table = I18N.get(lang) or I18N["es"]
     text = table.get(key) or I18N["es"].get(key) or key
     return text.format(**kw) if kw else text
+
+
+def _fmt_seconds(seconds, lang: str = "es") -> str | None:
+    """Segundos -> '45 s', '5 min', '2 h' o '3 días', en el idioma.
+    Los minutos y las horas se redondean hacia arriba: si la API dice
+    que faltan 90 s para reintentar, mejor decir 2 min que 1."""
+    try:
+        s = int(seconds)
+    except (TypeError, ValueError):
+        return None
+    if s < 0:
+        return None
+    if s < 60:
+        return _t(lang, "dur_s", n=s)
+    if s < 3600:
+        return _t(lang, "dur_m", n=max(1, -(-s // 60)))
+    if s < 86400:
+        return _t(lang, "dur_h", n=max(1, -(-s // 3600)))
+    return _t(lang, "f_days", n=max(1, -(-s // 86400)))
+
+
+def _retry_info_text(data, lang: str = "es") -> str:
+    """Texto extra para los embeds de 'sin datos': cuándo reintentar
+    (retry_after de la API) y de cuándo son los datos (age_seconds o
+    cached_at). Solo usa valores que la API devolvió de verdad: si no
+    hay ninguno, devuelve '' y no se inventa nada."""
+    if not isinstance(data, dict):
+        return ""
+    parts = []
+    when = _fmt_seconds(data.get("retry_after"), lang)
+    if when:
+        parts.append(_t(lang, "retry_hint", when=when))
+    age = None
+    age_seconds = data.get("age_seconds")
+    if isinstance(age_seconds, (int, float)):
+        age = _fmt_seconds(age_seconds, lang)
+    elif isinstance(data.get("cached_at"), str):
+        try:
+            dt = datetime.fromisoformat(data["cached_at"].replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age = _fmt_seconds(
+                (datetime.now(timezone.utc) - dt).total_seconds(), lang)
+        except ValueError:
+            age = None
+    if age:
+        parts.append(_t(lang, "data_age", age=age))
+    return (" " + " ".join(parts)) if parts else ""
 
 
 # Etiquetas de huecos de equipo por idioma (los nombres de los jugadores,
@@ -3384,17 +3443,37 @@ class TkaOracle(commands.Cog):
 
     async def _player_for_gear(self, interaction, jugador: str, lang: str = "es"):
         """Resuelve nombre/FID y pide base + chief_gear para /equipo.
-        Devuelve (player, fid, nota_duplicado, error_embed)."""
+        Igual que /arena: si la primera llamada no trae equipo de
+        gobernador, un solo reintento con wait=60 (la búsqueda en vivo
+        de Whiteout Stats; cabe en el timeout de 75 s). Devuelve
+        (player, fid, nota_duplicado, error_embed, datos_crudos): los
+        datos crudos de la última respuesta son para el aviso de
+        reintento del embed de 'sin datos' (retry_after, edad)."""
         fid, error, note = await self._resolve_fid(jugador, lang)
         if error:
             return None, None, None, _error_embed(
-                _t(lang, "err_not_found_t"), error, lang)
+                _t(lang, "err_not_found_t"), error, lang), None
         status, data = await self._get(
             f"/players/{fid}", {"include": "base,chief_gear"})
         if status != 200 or not isinstance(data, dict):
             return None, None, None, self._api_error(
-                status, _t(lang, "what_player", fid=fid), lang)
-        return data.get("player", data), fid, note, None
+                status, _t(lang, "what_player", fid=fid), lang), None
+        p = data.get("player", data)
+        if not _parse_chief_gear(p):
+            # Whiteout Stats puede no tener el equipo guardado: la
+            # copia que guarda solo trae `base` si el perfil completo
+            # de ese jugador nunca se escaneó. `wait` retiene la
+            # llamada hasta que termina la búsqueda en vivo (hasta
+            # 60 s). Un solo reintento y solo cuando la primera
+            # llamada no trajo piezas. Si sigue sin haber nada, se
+            # dice que no hay datos: nunca se inventan piezas.
+            status2, data2 = await self._get(
+                f"/players/{fid}", {"include": "base,chief_gear", "wait": 60}
+            )
+            if status2 == 200 and isinstance(data2, dict):
+                data = data2
+                p = data.get("player", data)
+        return p, fid, note, None, data
 
     # -- /jugador --
 
@@ -3518,7 +3597,8 @@ class TkaOracle(commands.Cog):
     async def equipo(self, interaction: discord.Interaction, jugador: str):
         await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
-        p, fid, note, err = await self._player_for_gear(interaction, jugador, lang)
+        p, fid, note, err, last_data = await self._player_for_gear(
+            interaction, jugador, lang)
         if err:
             await self._send(interaction, err)
             return
@@ -3527,7 +3607,8 @@ class TkaOracle(commands.Cog):
             await self._send(interaction, _error_embed(
                 _t(lang, "equipo_no_data_t"),
                 _t(lang, "equipo_no_data_x",
-                   name=p.get("nick_name", "Jugador"), fid=p.get("fid", fid)),
+                   name=p.get("nick_name", "Jugador"), fid=p.get("fid", fid))
+                + _retry_info_text(last_data, lang),
                 lang))
             return
         try:
@@ -3553,15 +3634,41 @@ class TkaOracle(commands.Cog):
 
     # -- /alianza --
 
+    async def _get_alliance(self, estado: int, tag: str):
+        """(status, data) de una alianza, con un reintento como /arena.
+
+        Whiteout Stats responde enseguida con la copia guardada: si nunca
+        escaneó el roster de esa alianza, la primera llamada trae `info`
+        vacía y `roster` vacío (p. ej. [HTR] en 2087: /estado sí la muestra
+        en el tablero, pero /alianza salía con todo en "—" y 0 miembros).
+        `wait` retiene la llamada hasta que termina la búsqueda en vivo
+        (hasta 60 s; 20 s bastan para una alianza y dejan margen en el
+        timeout de 75 s del cliente, igual que antes). Un solo reintento
+        y solo cuando la primera llamada no trajo nada. Si sigue sin
+        haber nada, se muestra lo que hay: nunca se inventa un roster.
+        """
+        status, data = await self._get(
+            f"/alliances/{estado}/{tag}", {"include": "info,roster"}
+        )
+        if status == 200 and isinstance(data, dict):
+            info = data.get("info", data)
+            roster = data.get("roster", []) or []
+            if not roster and info.get("power") is None:
+                status2, data2 = await self._get(
+                    f"/alliances/{estado}/{tag}",
+                    {"include": "info,roster", "wait": 20},
+                )
+                if status2 == 200 and isinstance(data2, dict):
+                    status, data = status2, data2
+        return status, data
+
     @app_commands.command(name="alianza", description="Tarjeta de una alianza: poder, miembros, líder y top 10.")
     @app_commands.describe(estado="Número del estado", tag="Tag de la alianza, tal como se escribe en el juego")
     @_always_reply
     async def alianza(self, interaction: discord.Interaction, estado: int, tag: str):
         await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
-        status, data = await self._get(
-            f"/alliances/{estado}/{tag}", {"include": "info,roster"}
-        )
+        status, data = await self._get_alliance(estado, tag)
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(
                 status, _t(lang, "what_alliance", tag=tag, kid=estado), lang))
@@ -3932,9 +4039,7 @@ class TkaOracle(commands.Cog):
     @_always_reply
     async def hive(self, interaction: discord.Interaction, estado: int, tag: str):
         await interaction.response.defer(thinking=True)
-        status, data = await self._get(
-            f"/alliances/{estado}/{tag}", {"include": "info,roster"}
-        )
+        status, data = await self._get_alliance(estado, tag)
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"la alianza [{tag}] del estado {estado}"))
             return
@@ -4004,6 +4109,7 @@ class TkaOracle(commands.Cog):
                 return
             p = data.get("player", data) if isinstance(data.get("player"), dict) else data
             heroes = _parse_heroes(p)
+            last_data = data
             if not heroes:
                 # Whiteout Stats puede no tener la alineación guardada:
                 # la copia que guarda solo trae `base` si el perfil
@@ -4013,22 +4119,24 @@ class TkaOracle(commands.Cog):
                 # guarda sus propios barridos y su "Refresh lineup" la
                 # re-escanea en vivo desde el juego. Whiteout Stats
                 # ofrece lo mismo con `wait`: retiene la llamada hasta
-                # que termina la búsqueda en vivo (hasta 60 s; 20 s para
-                # no chocar con el timeout de 30 s del cliente). Un solo
-                # reintento y solo cuando la primera llamada no trajo
-                # héroes. Si sigue sin haber nada, se dice que no hay
-                # datos: nunca se inventa una alineación.
+                # que termina la búsqueda en vivo (hasta 60 s; cabe en
+                # el timeout de 75 s del cliente). Un solo reintento y
+                # solo cuando la primera llamada no trajo héroes. Si
+                # sigue sin haber nada, se dice que no hay datos: nunca
+                # se inventa una alineación.
                 status2, data2 = await self._get(
-                    f"/players/{fid}", {"include": "base,heroes", "wait": 20}
+                    f"/players/{fid}", {"include": "base,heroes", "wait": 60}
                 )
                 if status2 == 200 and isinstance(data2, dict):
+                    last_data = data2
                     p = data2.get("player", data2) if isinstance(data2.get("player"), dict) else data2
                     heroes = _parse_heroes(p)
             if not heroes:
                 await self._send(interaction, _error_embed(
                     _t(lang, "arena_no_data_t"),
                     _t(lang, "arena_no_data_x",
-                       name=p.get('nick_name', 'este jugador'), fid=fid),
+                       name=p.get('nick_name', 'este jugador'), fid=fid)
+                    + _retry_info_text(last_data, lang),
                     lang,
                 ))
                 return
