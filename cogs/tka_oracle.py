@@ -3105,7 +3105,7 @@ class TkaOracle(commands.Cog):
     # a 5%-95% y marcada como ESTIMACIÓN. Un lado sin equipo o sin
     # héroes sale como "Sin datos", nunca inventado.
 
-    @app_commands.command(name="comparar", description="Comparación lado a lado de dos jugadores: imagen con equipo y top 3 héroes, números reales y ventaja estimada.")
+    @app_commands.command(name="comparar", description="Compara dos jugadores lado a lado: equipo, héroes y ventaja estimada.")
     @app_commands.describe(
         jugador1="Nombre (si está en TKA/ZUO/tka) o FID del primer jugador",
         jugador2="Nombre (si está en TKA/ZUO/tka) o FID del segundo jugador",
