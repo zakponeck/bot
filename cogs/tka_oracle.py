@@ -22,8 +22,11 @@ import inspect
 import logging
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import time
+import zipfile
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
@@ -34,6 +37,8 @@ from discord.ext import commands
 
 from . import alliance_api_sync
 from .bot_level_mapping import format_furnace_level
+from .bot_restart import restart_process
+from .permission_handler import PermissionManager
 
 logger = logging.getLogger("tka_oracle")
 
@@ -185,6 +190,28 @@ I18N = {
         "idioma_ok_x": "De ahora en adelante tus tarjetas de TKA Oracle salen en **{lang_name}**. Solo para ti: queda guardado en la base del bot, así que sobrevive a reinicios.",
         "idioma_bad_t": "Idioma no válido",
         "idioma_bad_x": "Elige uno: español, inglés o polaco.",
+        "restore_no_admin_t": "Solo el admin global",
+        "restore_no_admin_x": "Restaurar un respaldo solo lo puede hacer el admin global del bot.",
+        "restore_not_dm_t": "Solo en mensaje directo",
+        "restore_not_dm_x": "Usa /restaurar en tu mensaje directo con el bot: el archivo del respaldo trae la llave de la API y no debe subirse a un canal del servidor.",
+        "restore_bad_t": "Ese archivo no es un respaldo válido",
+        "restore_err_too_big": "El archivo pesa más de 10 MB. Un respaldo manual del bot ronda 1 MB.",
+        "restore_err_not_zip": "El archivo no es un .zip. Sube el archivo .zip que el bot manda al crear un respaldo.",
+        "restore_err_encrypted": "Ese respaldo tiene contraseña y no lo puedo leer. Crea un respaldo sin contraseña y súbelo.",
+        "restore_err_bad_path": "El ZIP trae rutas raras y no lo voy a extraer. Usa un respaldo creado por el propio bot.",
+        "restore_err_missing": "Al respaldo le faltan archivos (debe traer alliance.sqlite, users.sqlite y settings.sqlite). Usa un respaldo completo del bot.",
+        "restore_err_readme": "El archivo no parece un respaldo del bot (falta su README). Usa un respaldo creado por el propio bot.",
+        "restore_err_corrupt": "Una de las bases del respaldo está dañada y no se puede leer. Prueba con otro respaldo.",
+        "restore_refuse_t": "La base actual ya tiene datos",
+        "restore_refuse_x": "El respaldo trae {b_members} miembros y la base actual ya tiene {members} miembros ({alliances} alianzas). Para no pisar datos nuevos con un respaldo viejo, vuelve a correr el comando con la opción confirmar activada.",
+        "restore_summary": "Respaldo del {created}: {alliances} alianzas ({names}), {members} miembros, llave de la API: {api_key}.",
+        "restore_key_yes": "sí",
+        "restore_key_no": "no",
+        "restore_reading_t": "Leyendo el respaldo…",
+        "restore_done_t": "Respaldo restaurado",
+        "restore_done_x": "{summary}\n\nYa reemplacé las bases del bot y voy a reiniciar para que todo se cargue limpio. Al volver te confirmo aquí mismo.",
+        "restore_fail_t": "No se pudo restaurar",
+        "restore_fail_x": "No reinicié el bot y dejé las bases como estaban. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
     },
     "en": {
         "footer_card": "TKA BOT • Whiteout Stats data • May be up to 1 h old",
@@ -309,6 +336,28 @@ I18N = {
         "idioma_ok_x": "From now on your TKA Oracle cards will be in **{lang_name}**. Just for you: saved in the bot's database, so it survives restarts.",
         "idioma_bad_t": "Invalid language",
         "idioma_bad_x": "Choose one: Spanish, English or Polish.",
+        "restore_no_admin_t": "Global admins only",
+        "restore_no_admin_x": "Only the bot's global admin can restore a backup.",
+        "restore_not_dm_t": "Direct messages only",
+        "restore_not_dm_x": "Use /restaurar in your direct message with the bot: the backup file contains the API key and must not be uploaded to a server channel.",
+        "restore_bad_t": "That file is not a valid backup",
+        "restore_err_too_big": "The file is over 10 MB. A manual bot backup is around 1 MB.",
+        "restore_err_not_zip": "The file is not a .zip. Upload the .zip file the bot sends when creating a backup.",
+        "restore_err_encrypted": "That backup has a password and I cannot read it. Create a backup without a password and upload it.",
+        "restore_err_bad_path": "The ZIP contains odd paths and I will not extract it. Use a backup created by the bot itself.",
+        "restore_err_missing": "The backup is missing files (it must contain alliance.sqlite, users.sqlite and settings.sqlite). Use a complete bot backup.",
+        "restore_err_readme": "The file does not look like a bot backup (its README is missing). Use a backup created by the bot itself.",
+        "restore_err_corrupt": "One of the backup's databases is damaged and cannot be read. Try another backup.",
+        "restore_refuse_t": "The current database already has data",
+        "restore_refuse_x": "The backup has {b_members} members and the current database already has {members} members ({alliances} alliances). To avoid overwriting new data with an old backup, run the command again with confirmar turned on.",
+        "restore_summary": "Backup from {created}: {alliances} alliances ({names}), {members} members, API key: {api_key}.",
+        "restore_key_yes": "yes",
+        "restore_key_no": "no",
+        "restore_reading_t": "Reading the backup…",
+        "restore_done_t": "Backup restored",
+        "restore_done_x": "{summary}\n\nI replaced the bot's databases and I am restarting so everything loads clean. I will confirm here when I am back.",
+        "restore_fail_t": "Restore failed",
+        "restore_fail_x": "I did not restart the bot and I left the databases as they were. Try again in a minute; if it keeps happening, let me know.",
     },
     "pl": {
         "footer_card": "TKA BOT • Dane Whiteout Stats • Mogą mieć do 1 h opóźnienia",
@@ -433,6 +482,28 @@ I18N = {
         "idioma_ok_x": "Od teraz Twoje karty TKA Oracle będą w języku **{lang_name}**. Tylko dla Ciebie: zapisane w bazie bota, więc przetrwają ponowne uruchomienie.",
         "idioma_bad_t": "Nieprawidłowy język",
         "idioma_bad_x": "Wybierz jeden: hiszpański, angielski lub polski.",
+        "restore_no_admin_t": "Tylko administrator globalny",
+        "restore_no_admin_x": "Kopię zapasową może przywrócić tylko administrator globalny bota.",
+        "restore_not_dm_t": "Tylko w wiadomości prywatnej",
+        "restore_not_dm_x": "Użyj /restaurar w wiadomości prywatnej z botem: plik kopii zapasowej zawiera klucz API i nie wolno go wysyłać na kanał serwera.",
+        "restore_bad_t": "Ten plik nie jest prawidłową kopią zapasową",
+        "restore_err_too_big": "Plik waży ponad 10 MB. Ręczna kopia zapasowa bota waży około 1 MB.",
+        "restore_err_not_zip": "Plik nie jest archiwum .zip. Wyślij plik .zip, który bot wysyła przy tworzeniu kopii zapasowej.",
+        "restore_err_encrypted": "Ta kopia zapasowa ma hasło i nie mogę jej odczytać. Utwórz kopię zapasową bez hasła i wyślij ją.",
+        "restore_err_bad_path": "ZIP zawiera dziwne ścieżki i nie rozpakuję go. Użyj kopii zapasowej utworzonej przez samego bota.",
+        "restore_err_missing": "Kopii zapasowej brakuje plików (musi zawierać alliance.sqlite, users.sqlite i settings.sqlite). Użyj pełnej kopii zapasowej bota.",
+        "restore_err_readme": "Plik nie wygląda na kopię zapasową bota (brakuje README). Użyj kopii zapasowej utworzonej przez samego bota.",
+        "restore_err_corrupt": "Jedna z baz danych kopii zapasowej jest uszkodzona i nie można jej odczytać. Spróbuj inną kopię zapasową.",
+        "restore_refuse_t": "Obecna baza danych ma już dane",
+        "restore_refuse_x": "Kopia zapasowa ma {b_members} członków, a obecna baza danych ma już {members} członków ({alliances} sojuszy). Żeby nie nadpisać nowych danych starą kopią zapasową, uruchom komendę ponownie z włączoną opcją confirmar.",
+        "restore_summary": "Kopia zapasowa z {created}: {alliances} sojuszy ({names}), {members} członków, klucz API: {api_key}.",
+        "restore_key_yes": "tak",
+        "restore_key_no": "nie",
+        "restore_reading_t": "Czytanie kopii zapasowej…",
+        "restore_done_t": "Kopia zapasowa przywrócona",
+        "restore_done_x": "{summary}\n\nZamieniłem bazy danych bota i restartuję się, żeby wszystko wczytało się na czysto. Po powrocie potwierdzę tutaj.",
+        "restore_fail_t": "Nie udało się przywrócić",
+        "restore_fail_x": "Nie zrestartowałem bota i zostawiłem bazy danych bez zmian. Spróbuj ponownie za minutę; jeśli to się powtarza, daj znać.",
     },
 }
 
@@ -520,7 +591,8 @@ HELP_BODY = {
         "• **/pulse** — resumen de tu estado y de la base del bot\n"
         "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
         "• **/hive** `estado` `alianza` — colmena en texto, con coordenadas y escudo\n"
-        "• **/idioma** `polski` — tu idioma para las tarjetas: español, inglés o polaco\n\n"
+        "• **/idioma** `polski` — tu idioma para las tarjetas: español, inglés o polaco\n"
+        "• **/restaurar** `archivo` — restaura un respaldo del bot (.zip) en mensaje directo, solo admin global\n\n"
         "Los datos pueden tener hasta 1 hora de retraso y quedan en caché "
         "10 minutos. La llave es la misma de Player Sync (/settings → API Key)."
     ),
@@ -543,7 +615,8 @@ HELP_BODY = {
         "• **/pulse** — summary of your state and the bot's database\n"
         "• **/transfers** — what we actually know about transfers (no invented dates)\n"
         "• **/hive** `state` `alliance` — hive as text, with coordinates and shield\n"
-        "• **/idioma** `polski` — your language for the cards: Spanish, English or Polish\n\n"
+        "• **/idioma** `polski` — your language for the cards: Spanish, English or Polish\n"
+        "• **/restaurar** `file` — restores a bot backup (.zip) in a direct message, global admin only\n\n"
         "Data may be up to 1 hour old and stays cached for 10 minutes. "
         "The key is the same one as Player Sync (/settings → API Key)."
     ),
@@ -566,7 +639,8 @@ HELP_BODY = {
         "• **/pulse** — podsumowanie twojego stanu i bazy bota\n"
         "• **/transfers** — to, co naprawdę wiemy o transferach (bez wymyślonych dat)\n"
         "• **/hive** `stan` `sojusz` — rój jako tekst, ze współrzędnymi i tarczą\n"
-        "• **/idioma** `polski` — Twój język kart: hiszpański, angielski lub polski\n\n"
+        "• **/idioma** `polski` — Twój język kart: hiszpański, angielski lub polski\n"
+        "• **/restaurar** `plik` — przywraca kopię zapasową bota (.zip) w wiadomości prywatnej, tylko administrator globalny\n\n"
         "Dane mogą mieć do 1 godziny opóźnienia i zostają w pamięci "
         "podręcznej przez 10 minut. Klucz jest ten sam co w Player Sync "
         "(/settings → API Key)."
@@ -685,11 +759,14 @@ def _as_list(value) -> list:
 def _board_rows(boards, key: str) -> list:
     """Filas de un tablero (`alliance_power`, `personal_power`, ...) en
     cualquier forma que Whiteout Stats pueda devolverlo. La documentación
-    de https://api.whiteoutstats.com/ NO especifica la forma JSON de
-    `boards` en GET /v1/states/{kid}?include=boards: puede ser un dict
-    por slug, una lista de {type/key, entries/rows}, o un dict con
-    `entries` dentro. El código anterior hacía `boards.get(key)` y se
-    rompía con AttributeError si `boards` era una lista — después de
+    de https://api.whiteoutstats.com/ sí especifica las FILAS (alianzas:
+    aid/abbr/name/score; jugadores: uid/chief_id/nick_name/score), pero
+    el envoltorio varía: dict por slug, lista de {type/key, entries/rows}
+    o dict con `entries` dentro. El resumen del tablero (p. ej. un dict
+    con label/title "Alliance Power") NUNCA es una fila: si un tablero
+    no trae entradas, se devuelve [] para que el llamador pida
+    GET /v1/states/{kid}/ranks. El código anterior hacía `boards.get(key)`
+    y se rompía con AttributeError si `boards` era una lista — después de
     `defer()`, sin try/except, eso dejaba al bot en "pensando..." para
     siempre. Aquí nunca se levanta una excepción por la forma."""
     if isinstance(boards, dict):
@@ -702,7 +779,7 @@ def _board_rows(boards, key: str) -> list:
             if slug == key:
                 return _as_list(
                     board.get("entries") or board.get("rows") or board.get("ranks")
-                    or board.get("data") or board
+                    or board.get("data") or board.get("board") or board.get("items")
                 )
         return []
     return []
@@ -710,43 +787,109 @@ def _board_rows(boards, key: str) -> list:
 
 def _rows_from(data) -> list:
     """Filas de GET /v1/states/{kid}/ranks en cualquier forma plausible:
-    lista directa, {"ranks": [...]}, {"entries": [...]}, {"board": [...]}."""
+    lista directa, {"ranks": [...]}, {"entries": [...]}, {"rows": [...]},
+    {"board": {"rows": [...]}}, {"boards": [{..., "rows": [...]}]}.
+    El resumen de un tablero NUNCA es una fila: si la respuesta trae
+    una lista de tableros (p. ej. [{"key": "alliance_power", "title":
+    "Alliance Power", "rows": [...]}]), se baja hasta las entradas del
+    tablero en vez de tomar el resumen como si fuera una alianza (eso
+    pintaba "1. Alliance Power — —" en /top y /estado el 1 dic 2026).
+    Una lista candidata solo se acepta si al menos una de sus filas
+    tiene nombre usable según _rank_row; si ninguna forma trae
+    entradas reales, []."""
     if isinstance(data, list):
         return _as_list(data)
-    if isinstance(data, dict):
-        for key in ("ranks", "entries", "board", "rows", "data"):
-            if isinstance(data.get(key), list):
-                return _as_list(data[key])
-        for value in data.values():
+    if not isinstance(data, dict):
+        return []
+    candidates = []
+    for key in ("ranks", "entries", "rows", "data"):
+        value = data.get(key)
+        if isinstance(value, list):
+            candidates.append(value)
+    board = data.get("board")
+    if isinstance(board, dict):
+        for key in ("entries", "rows", "ranks", "data"):
+            value = board.get(key)
             if isinstance(value, list):
-                return _as_list(value)
+                candidates.append(value)
+    boards = data.get("boards")
+    if isinstance(boards, list):
+        for item in boards:
+            if not isinstance(item, dict):
+                continue
+            for key in ("entries", "rows", "ranks", "data"):
+                value = item.get(key)
+                if isinstance(value, list):
+                    candidates.append(value)
+    for cand in candidates:
+        rows = _as_list(cand)
+        if rows and any(_rank_row(r) is not None for r in rows[:10]):
+            return rows
     return []
 
 
 _RANK_NAME_KEYS = ("nick_name", "nickname", "name", "player_name",
-                   "alliance_name", "tag", "abbr", "title")
+                   "alliance_name", "tag", "abbr")
 _RANK_POWER_KEYS = ("score", "power", "total_power", "value", "points")
+
+# Slugs de tablero de https://api.whiteoutstats.com/ (State): un dict
+# con type/key igual a uno de estos y sin identificadores de entrada
+# es el resumen del tablero, no una fila.
+_BOARD_SLUGS = (
+    "alliance_power", "alliance_kills", "personal_power", "kills",
+    "furnace", "rebel_conquest", "single_hero", "hero_total",
+    "troop_power", "building_power", "research_power", "hero_no_equip",
+    "hero_equip", "chief_gear", "chief_charm", "pet_power",
+    "island_prosperity", "migrant_score", "labyrinth", "land_of_heroes",
+    "cave_of_monsters", "charm_mine", "research_center", "gear_forge",
+    "gaia_heart", "master_power",
+)
+
+
+def _is_board_summary(row: dict) -> bool:
+    """True si el dict es el resumen de un tablero (label/title de
+    tablero, o type/key con el slug de un tablero) y NO una entrada:
+    no trae identificadores de entrada (aid/abbr/uid/chief_id/nick_name).
+    Un resumen así tomado como fila pintaba "1. Alliance Power — —"."""
+    if not isinstance(row, dict):
+        return False
+    has_entry_id = (
+        row.get("aid") is not None or row.get("uid") is not None
+        or row.get("chief_id") is not None
+        or (isinstance(row.get("abbr"), str) and row["abbr"].strip())
+        or (isinstance(row.get("nick_name"), str) and row["nick_name"].strip())
+    )
+    if has_entry_id:
+        return False
+    if "label" in row or "title" in row:
+        return True
+    slug = row.get("type") or row.get("key")
+    return isinstance(slug, str) and slug in _BOARD_SLUGS
 
 
 def _rank_row(row):
     """Normaliza una fila de un tablero de ranks a (nombre, poder).
 
-    La forma JSON de GET /v1/states/{kid}/ranks no está documentada y
-    en vivo (1 dic 2026) las filas NO traían `nick_name`/`abbr` ni
-    `score`: eran dicts con otras claves, así que el render anterior
-    pintaba "1. ? — —". Aquí se buscan el nombre y el poder en todas
-    las claves plausibles, incluido un dict anidado `player`/`alliance`
-    y filas en forma de lista [nombre, poder]. Devuelve None si la
-    fila no tiene un nombre usable: esa fila no se pinta (y si ninguna
-    fila sirve, el tablero dice "Sin datos" en vez de "?"s). El poder
-    puede faltar: entonces se muestra "—". Nunca se inventa un nombre
-    ni un poder."""
+    La documentación de https://api.whiteoutstats.com/ especifica las
+    filas (alianzas: aid/abbr/name/score; jugadores: uid/chief_id/
+    nick_name/score), pero en vivo (1 dic 2026) la respuesta llegó
+    envuelta en una lista de tableros y el código tomaba el resumen del
+    tablero ("Alliance Power") como si fuera una entrada. Aquí se buscan
+    el nombre y el poder en todas las claves plausibles, incluido un dict
+    anidado `player`/`alliance` y filas en forma de lista [nombre, poder];
+    un resumen de tablero nunca es una fila (ver _is_board_summary).
+    Devuelve None si la fila no tiene un nombre usable: esa fila no se
+    pinta (y si ninguna fila sirve, el tablero dice "Sin datos" en vez
+    de "?"s). El poder puede faltar: entonces se muestra "—". Nunca se
+    inventa un nombre ni un poder."""
     if isinstance(row, (list, tuple)):
         name = next((v for v in row if isinstance(v, str) and v.strip()), None)
         power = next((v for v in row
                       if isinstance(v, (int, float)) and not isinstance(v, bool)), None)
         return (name.strip(), power) if name else None
     if not isinstance(row, dict):
+        return None
+    if _is_board_summary(row):
         return None
     inner = row
     for nest in ("player", "alliance"):
@@ -2825,6 +2968,204 @@ def _prep_countdown_field(embed, lang: str = "es", svs=None, data=None):
                     value="\n".join(lines), inline=False)
 
 
+# --- Restaurar respaldo (/restaurar) ------------------------------------------
+#
+# Un despliegue en Render borra la base del bot (db/*.sqlite). El menú
+# Backup System del bot base sabe CREAR respaldos pero no restaurarlos:
+# su README dice "extrae el ZIP, reemplaza db/ y reinicia el bot".
+# /restaurar hace exactamente eso desde Discord, sin tocar el código base:
+#   1. Valida el ZIP (respaldos del bot: *.sqlite + README "Discord Backup").
+#   2. Lee del respaldo cuántas alianzas/miembros trae y si trae la llave.
+#   3. Reemplaza db/*.sqlite (con copia de seguridad por si algo falla).
+#   4. Deja un restart_marker y reinicia el proceso (os.execl, como el
+#      botón Restart del bot base): al volver, el bot confirma en el
+#      mensaje original. La llave de la API vuelve sola, porque vive en
+#      settings.sqlite dentro del respaldo.
+#
+# Reglas de seguridad: solo Global Admin (PermissionManager.is_admin),
+# solo en DM (el ZIP trae la llave de la API), y si la base actual ya
+# tiene datos, se niega salvo que se pase confirmar=True (un respaldo
+# viejo no debe pisar datos nuevos por accidente). Nunca se muestra la
+# llave: solo si está presente o no.
+
+_RESTORE_REQUIRED = ("alliance.sqlite", "users.sqlite", "settings.sqlite")
+_RESTORE_MAX_BYTES = 10 * 1024 * 1024  # 10 MB; un respaldo manual ronda 1 MB
+_RESTORE_DB_DIR = "db"
+
+
+def _restore_readme_date(text: str) -> str | None:
+    """'Created: 2026-12-01 13:50:08' del README -> '2026-12-01 13:50'."""
+    match = re.search(r"Created:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})", text or "")
+    return match.group(1) if match else None
+
+
+def _restore_counts(db_dir: str) -> dict:
+    """Alianzas y miembros que hay en los sqlite de un directorio."""
+    out = {"alliances": 0, "alliance_names": [], "members": 0,
+           "members_by_alliance": {}, "has_api_key": False}
+    try:
+        with closing(sqlite3.connect(
+                os.path.join(db_dir, "alliance.sqlite"), timeout=30.0)) as conn:
+            out["alliance_names"] = [
+                str(name) for (name,) in conn.execute(
+                    "SELECT name FROM alliance_list ORDER BY alliance_id"
+                ).fetchall()
+            ]
+            out["alliances"] = len(out["alliance_names"])
+    except sqlite3.Error:
+        pass
+    try:
+        with closing(sqlite3.connect(
+                os.path.join(db_dir, "users.sqlite"), timeout=30.0)) as conn:
+            out["members"] = conn.execute(
+                "SELECT COUNT(*) FROM users").fetchone()[0]
+            out["members_by_alliance"] = {
+                str(aid): n for aid, n in conn.execute(
+                    "SELECT alliance, COUNT(*) FROM users GROUP BY alliance"
+                ).fetchall()
+            }
+    except sqlite3.Error:
+        pass
+    try:
+        with closing(sqlite3.connect(
+                os.path.join(db_dir, "settings.sqlite"), timeout=30.0)) as conn:
+            row = conn.execute(
+                "SELECT setting_value FROM bot_global_settings "
+                "WHERE setting_key = 'api_sync_key'").fetchone()
+            out["has_api_key"] = bool(row and row[0])
+    except sqlite3.Error:
+        pass
+    return out
+
+
+def _restore_inspect(data: bytes) -> tuple[dict | None, str | None]:
+    """Valida un ZIP de respaldo y lo extrae a un directorio temporal.
+
+    Devuelve (info, None) con info = {"tmpdir", "files", "summary",
+    "created"} o (None, "clave de error") con una de: "too_big",
+    "not_zip", "encrypted", "bad_path", "missing", "bad_readme",
+    "corrupt". El llamador borra tmpdir con shutil.rmtree(...,
+    ignore_errors=True). El tmpdir se crea en el directorio actual
+    (no en /tmp) para que os.replace a db/ no cruce filesystems."""
+    import io
+
+    if not isinstance(data, (bytes, bytearray)) or len(data) > _RESTORE_MAX_BYTES:
+        return None, "too_big"
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(bytes(data)))
+    except zipfile.BadZipFile:
+        return None, "not_zip"
+    names = zf.namelist()
+    for info in zf.infolist():
+        if info.flag_bits & 0x1:
+            return None, "encrypted"
+    for name in names:
+        if not name or name.startswith("/") or ".." in name.split("/"):
+            return None, "bad_path"
+    missing = [n for n in _RESTORE_REQUIRED if n not in names]
+    if missing:
+        return None, "missing"
+    readme = ""
+    if "README.txt" in names:
+        try:
+            readme = zf.read("README.txt").decode("utf-8", "replace")
+        except (KeyError, ValueError):
+            readme = ""
+    if "Discord Backup" not in readme:
+        return None, "bad_readme"
+    tmpdir = tempfile.mkdtemp(prefix="tka-restore-", dir=".")
+    try:
+        for name in names:
+            if not name.endswith(".sqlite"):
+                continue
+            target = os.path.join(tmpdir, os.path.basename(name))
+            with zf.open(name) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        # Cada sqlite debe abrir y pasar integrity_check.
+        for name in os.listdir(tmpdir):
+            path = os.path.join(tmpdir, name)
+            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                         timeout=30.0)) as conn:
+                row = conn.execute("PRAGMA integrity_check").fetchone()
+                if not row or row[0] != "ok":
+                    raise sqlite3.DatabaseError(f"integrity_check: {name}")
+    except (zipfile.BadZipFile, sqlite3.Error, OSError, ValueError) as exc:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        logger.warning("TKA Oracle: respaldo inválido: %s", exc)
+        return None, "corrupt"
+    summary = _restore_counts(tmpdir)
+    return {
+        "tmpdir": tmpdir,
+        "files": sorted(n for n in names if n.endswith(".sqlite")),
+        "summary": summary,
+        "created": _restore_readme_date(readme),
+    }, None
+
+
+def _restore_live_counts() -> dict:
+    """Alianzas y miembros de la base actual (0 si no hay DB)."""
+    if not os.path.isdir(_RESTORE_DB_DIR):
+        return {"alliances": 0, "members": 0}
+    return _restore_counts(_RESTORE_DB_DIR)
+
+
+def _restore_apply(tmpdir: str) -> None:
+    """Reemplaza db/*.sqlite por los del respaldo (ya validados).
+
+    Primero copia la base actual a un respaldo temporal: si algo falla
+    a mitad del reemplazo, se vuelve a poner lo que había y se avisa
+    sin reiniciar. Los sidecars -wal/-shm/-journal de cada DB se
+    borran, para que el proceso nuevo no aplique un WAL viejo."""
+    os.makedirs(_RESTORE_DB_DIR, exist_ok=True)
+    rollback_dir = tempfile.mkdtemp(prefix="tka-restore-rollback-", dir=".")
+    replaced: list[str] = []
+    try:
+        for name in os.listdir(_RESTORE_DB_DIR):
+            if not name.endswith(".sqlite"):
+                continue
+            src = os.path.join(_RESTORE_DB_DIR, name)
+            shutil.copy2(src, os.path.join(rollback_dir, name))
+        for name in sorted(os.listdir(tmpdir)):
+            if not name.endswith(".sqlite"):
+                continue
+            os.replace(os.path.join(tmpdir, name),
+                       os.path.join(_RESTORE_DB_DIR, name))
+            replaced.append(name)
+            for suffix in ("-wal", "-shm", "-journal"):
+                try:
+                    os.remove(os.path.join(_RESTORE_DB_DIR, name + suffix))
+                except FileNotFoundError:
+                    pass
+    except OSError as exc:
+        for name in replaced:
+            backup = os.path.join(rollback_dir, name)
+            if os.path.isfile(backup):
+                os.replace(backup, os.path.join(_RESTORE_DB_DIR, name))
+        raise RuntimeError(f"no se pudo reemplazar db/{name}: {exc}") from exc
+    finally:
+        shutil.rmtree(rollback_dir, ignore_errors=True)
+
+
+def _restore_write_marker(channel_id: int | None, message_id: int | None) -> None:
+    """Deja el restart_marker para que al volver el bot confirme en el
+    mensaje original (mismo mecanismo del botón Restart del bot base)."""
+    if not channel_id or not message_id:
+        return
+    try:
+        with closing(sqlite3.connect(
+                os.path.join(_RESTORE_DB_DIR, "settings.sqlite"),
+                timeout=30.0)) as conn:
+            conn.execute(
+                "REPLACE INTO restart_marker (id, channel_id, message_id, initiated_at) "
+                "VALUES (1, ?, ?, ?)",
+                (channel_id, message_id,
+                 datetime.now(timezone.utc).timestamp()),
+            )
+            conn.commit()
+    except sqlite3.Error as exc:
+        logger.warning("TKA Oracle: no se pudo dejar restart_marker: %s", exc)
+
+
 # --- Cog ----------------------------------------------------------------------
 
 
@@ -4110,6 +4451,88 @@ class TkaOracle(commands.Cog):
         embed = _card(_t(idioma, "idioma_ok_t"), lang=idioma)
         embed.description = _t(idioma, "idioma_ok_x", lang_name=lang_name)
         await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    # -- /restaurar (respaldo del bot: alianzas, miembros, llave, ajustes) --
+
+    @app_commands.command(name="restaurar", description="Restaura un respaldo del bot (alianzas, miembros, llave y ajustes) desde un archivo .zip.")
+    @app_commands.describe(archivo="El archivo .zip del respaldo (el que el bot manda al crear un respaldo)", confirmar="Restaurar aunque la base actual ya tenga datos")
+    @_always_reply
+    async def restaurar(self, interaction: discord.Interaction, archivo: discord.Attachment, confirmar: bool = False):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        # Solo Global Admin o dueño del bot, y solo en DM (el ZIP trae la
+        # llave de la API). El dueño importa: tras un despliegue la base
+        # está vacía y la tabla de admins también, así que is_admin diría
+        # que no a todo el mundo justo cuando más falta restaurar.
+        allowed = False
+        try:
+            _, is_global = PermissionManager.is_admin(interaction.user.id)
+            allowed = bool(is_global)
+        except Exception:
+            allowed = False
+        if not allowed:
+            try:
+                allowed = await self.bot.is_owner(interaction.user)
+            except Exception:
+                allowed = False
+        if not allowed:
+            await self._send(interaction, _error_embed(
+                _t(lang, "restore_no_admin_t"), _t(lang, "restore_no_admin_x"), lang))
+            return
+        if getattr(interaction, "guild", None) is not None:
+            await self._send(interaction, _error_embed(
+                _t(lang, "restore_not_dm_t"), _t(lang, "restore_not_dm_x"), lang))
+            return
+        status = await interaction.followup.send(embed=_card(
+            _t(lang, "restore_reading_t"), lang=lang))
+        try:
+            data = await archivo.read()
+        except Exception as exc:
+            logger.warning("TKA Oracle: no se pudo bajar el respaldo: %s", exc)
+            await status.edit(embed=_error_embed(
+                _t(lang, "restore_bad_t"), _t(lang, "restore_err_not_zip"), lang))
+            return
+        info, err = await asyncio.to_thread(_restore_inspect, data)
+        if err is not None:
+            await status.edit(embed=_error_embed(
+                _t(lang, "restore_bad_t"),
+                _t(lang, f"restore_err_{err}"), lang))
+            return
+        tmpdir = info["tmpdir"]
+        summary = info["summary"]
+        created = info["created"] or "?"
+        names = ", ".join(summary["alliance_names"]) or "—"
+        key = _t(lang, "restore_key_yes") if summary["has_api_key"] else _t(lang, "restore_key_no")
+        summary_text = _t(lang, "restore_summary", created=created,
+                          alliances=summary["alliances"], names=names,
+                          members=summary["members"], api_key=key)
+        try:
+            live = await asyncio.to_thread(_restore_live_counts)
+            if (live["alliances"] > 0 or live["members"] > 0) and not confirmar:
+                await status.edit(embed=_error_embed(
+                    _t(lang, "restore_refuse_t"),
+                    _t(lang, "restore_refuse_x", b_members=summary["members"],
+                       members=live["members"], alliances=live["alliances"]), lang))
+                return
+            await asyncio.to_thread(_restore_apply, tmpdir)
+        except Exception as exc:
+            logger.exception("TKA Oracle: /restaurar falló al aplicar: %s", exc)
+            await status.edit(embed=_error_embed(
+                _t(lang, "restore_fail_t"), _t(lang, "restore_fail_x"), lang))
+            return
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        # El bot confirma solo al volver: se deja el restart_marker en
+        # la settings.sqlite ya restaurada y se reinicia el proceso.
+        _restore_write_marker(
+            getattr(interaction, "channel_id", None),
+            getattr(status, "id", None),
+        )
+        await status.edit(embed=_card(
+            _t(lang, "restore_done_t"),
+            _t(lang, "restore_done_x", summary=summary_text), lang=lang))
+        await asyncio.sleep(1)
+        restart_process()
 
 
 async def setup(bot):
