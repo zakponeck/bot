@@ -21,6 +21,7 @@ import functools
 import inspect
 import logging
 import os
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -122,6 +123,8 @@ I18N = {
         "equipo_no_file": "No se pudo dibujar la tarjeta de equipo (faltan los iconos en el bot). La tarjeta de texto sí salió arriba.",
         "arena_no_data_t": "Sin datos de arena",
         "arena_no_data_x": "Whiteout Stats no tiene el equipo de arena de **{name}** (FID `{fid}`). Eso pasa cuando su alineación todavía no se ha escaneado, o cuando el jugador la tiene oculta. No invento héroes ni equipo: inténtalo de nuevo en un rato, o prueba con otro jugador.",
+        "arena_img_title": "ARENA LINEUP",
+        "arena_caption": "⚔️ Arena Lineup de **{name}** • Estado {kid} • Laberinto {lab} • FID `{fid}`",
         "arena_fail_t": "No se pudo armar la tarjeta de arena",
         "arena_fail_x": "Whiteout Stats respondió algo que no supe leer para este jugador. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
         "estado_fail_t": "No se pudo armar la tarjeta del estado",
@@ -244,6 +247,8 @@ I18N = {
         "equipo_no_file": "Could not draw the gear card (the icons are missing in the bot). The text card above did come out.",
         "arena_no_data_t": "No arena data",
         "arena_no_data_x": "Whiteout Stats has no arena lineup for **{name}** (FID `{fid}`). That happens when their lineup has not been scanned yet, or when the player keeps it hidden. I do not make up heroes or gear: try again in a while, or try another player.",
+        "arena_img_title": "ARENA LINEUP",
+        "arena_caption": "⚔️ Arena Lineup of **{name}** • State {kid} • Labyrinth {lab} • FID `{fid}`",
         "arena_fail_t": "Could not build the arena card",
         "arena_fail_x": "Whiteout Stats answered something I could not read for this player. Try again in a minute; if it keeps happening, let us know.",
         "estado_fail_t": "Could not build the state card",
@@ -366,6 +371,8 @@ I18N = {
         "equipo_no_file": "Nie udało się narysować karty ekwipunku (w bocie brakuje ikon). Karta tekstowa powyżej się ukazała.",
         "arena_no_data_t": "Brak danych z areny",
         "arena_no_data_x": "Whiteout Stats nie ma składu areny dla gracza **{name}** (FID `{fid}`). Dzieje się tak, gdy jego skład nie został jeszcze zeskanowany albo gdy gracz go ukrywa. Nie wymyślam bohaterów ani ekwipunku: spróbuj ponownie za chwilę albo spróbuj innego gracza.",
+        "arena_img_title": "ARENA LINEUP",
+        "arena_caption": "⚔️ Skład Areny: **{name}** • Stan {kid} • Labirynt {lab} • FID `{fid}`",
         "arena_fail_t": "Nie udało się utworzyć karty areny",
         "arena_fail_x": "Whiteout Stats odpowiedziało czymś, czego nie potrafiłem odczytać dla tego gracza. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
         "estado_fail_t": "Nie udało się utworzyć karty stanu",
@@ -825,11 +832,15 @@ GEAR_LABELS = {
 }
 # Palabras que delatan el hueco de equipo cuando viene en lista con
 # nombres de pieza en vez de huecos ("Sword of...", "Helmet", ...).
+# Incluye los nombres reales del juego: Goggles (gafas), Gauntlets
+# (guantes), Belt (cinturón) y el arma exclusiva de cada héroe.
 GEAR_KEYWORDS = {
-    "weapon": ("weapon", "sword", "dagger", "bow", "staff", "gun", "blade", "arma"),
-    "helmet": ("helmet", "helm", "casco", "hat", "crown"),
+    "weapon": ("weapon", "sword", "dagger", "bow", "staff", "gun", "blade",
+               "arma", "exclusive"),
+    "helmet": ("helmet", "helm", "casco", "hat", "crown", "goggle", "gafa"),
     "gloves": ("glove", "gauntlet", "guante"),
-    "chest": ("chest", "armor", "armour", "pecho", "plate", "coat"),
+    "chest": ("chest", "armor", "armour", "pecho", "plate", "coat", "belt",
+              "cintur"),
     "boots": ("boot", "bota", "shoe", "greave"),
 }
 
@@ -859,33 +870,189 @@ def _gear_slot_for(item: dict) -> str | None:
     return None
 
 
+def _gear_int(value) -> int | None:
+    """Entero de un campo de equipo (enhancement/refine), o None si no
+    viene o no es un número. Los bool no cuentan."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str) and value.strip().lstrip("+-").isdigit():
+        return int(value.strip())
+    return None
+
+
+# Calidad de una pieza de equipo de héroe -> color de fondo de la
+# casilla, como Oracle y como el juego: Común gris, Poco común verde,
+# Raro azul, Épico morado, Mítico dorado, Legendario rojo.
+_HERO_GEAR_TILE_NEUTRAL = (58, 130, 200)
+_HERO_GEAR_QUALITY_BG = {
+    "common": (118, 122, 130),
+    "uncommon": (46, 160, 67),
+    "rare": (52, 120, 220),
+    "epic": (150, 80, 200),
+    "mythic": (198, 152, 48),
+    "legendary": (168, 42, 48),
+}
+_HERO_GEAR_QUALITY_WORDS = {
+    "common": ("common", "comun", "grey", "gray", "gris", "1"),
+    "uncommon": ("uncommon", "pococomun", "green", "verde", "2"),
+    "rare": ("rare", "raro", "blue", "azul", "3"),
+    "epic": ("epic", "epico", "purple", "morado", "4"),
+    "mythic": ("mythic", "mitico", "gold", "golden", "dorado", "5"),
+    "legendary": ("legendary", "legendario", "red", "rojo", "6"),
+}
+
+
+def _gear_quality(item) -> str | None:
+    """Calidad canónica de una pieza ("common".."legendary") desde
+    quality_key / quality / quality_label, en cualquier
+    capitalización o como número 1-6. None si no viene o no se
+    reconoce: nunca se inventa una calidad."""
+    if not isinstance(item, dict):
+        return None
+    raw = _ci_get(item, "quality_key", "quality", "quality_label")
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        raw = str(int(raw))
+    text = str(raw).lower().replace(" ", "").replace("_", "").replace("-", "")
+    # Quita acentos ("Épico" -> "epico") para comparar con las claves.
+    import unicodedata
+    text = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text)
+        if not unicodedata.combining(ch))
+    for quality, words in _HERO_GEAR_QUALITY_WORDS.items():
+        if text in words:
+            return quality
+    return None
+
+
+def _parse_hero_gear_item(item) -> dict | None:
+    """Una pieza de equipo normalizada:
+    {level, enhancement_level, refine_level, quality, red}.
+
+    - level es el gear_level de siempre (el "Nv. X" de abajo, igual
+      que el "Lv. X" de Oracle).
+    - enhancement_level es la mejora +N del juego (la insignia
+      arriba a la derecha, como los 100/39/30/40 de Oracle).
+    - refine_level es la forja de maestría; red es true con
+      enhancement 101+ (equipo Legendario/rojo).
+    Cualquier campo puede faltar -> None, nunca se inventa. Solo se
+    devuelve la pieza si trae nivel; sin nivel no hay casilla."""
+    level = _gear_level(item)
+    if level is None:
+        return None
+    if isinstance(item, dict):
+        red_raw = _ci_get(item, "red", "is_red")
+        return {
+            "level": level,
+            "enhancement_level": _gear_int(
+                _ci_get(item, "enhancement_level", "enhancement",
+                        "enhance_level", "upgrade_level")),
+            "refine_level": _gear_int(
+                _ci_get(item, "refine_level", "refinement_level",
+                        "mastery_level", "mastery")),
+            "quality": _gear_quality(item),
+            "red": red_raw if isinstance(red_raw, bool) else None,
+        }
+    return {"level": level, "enhancement_level": None,
+            "refine_level": None, "quality": None, "red": None}
+
+
+def _gear_level_of(value) -> str | None:
+    """El nivel "Nv. X" de una pieza, valga la forma vieja (número o
+    texto) o la nueva (dict de _parse_hero_gear_item)."""
+    if isinstance(value, dict):
+        return value.get("level")
+    return _gear_level(value)
+
+
+def _gear_tile_bg(value) -> tuple:
+    """Color de fondo de la casilla de una pieza de equipo (no el
+    arma): por calidad; si no trae calidad pero red es true, rojo
+    Legendario; si no trae nada, el azul-hielo neutro de antes. El
+    arma exclusiva siempre usa azul-hielo (no tiene calidad/mejora
+    en el esquema)."""
+    if isinstance(value, dict):
+        quality = value.get("quality")
+        if quality in _HERO_GEAR_QUALITY_BG:
+            return _HERO_GEAR_QUALITY_BG[quality]
+        if value.get("red") is True:
+            return _HERO_GEAR_QUALITY_BG["legendary"]
+    return _HERO_GEAR_TILE_NEUTRAL
+
+
 def _parse_hero_gear(hero: dict) -> dict:
-    """Hueco -> nivel de equipo, en cualquier forma que venga:
-    dict por hueco, lista de piezas, o nada (entonces {})."""
+    """Hueco -> pieza de equipo ({level, enhancement_level,
+    refine_level, quality, red}), en cualquier forma que venga:
+    dict por hueco, lista de piezas (según
+    https://api.whiteoutstats.com/, Player -> heroes -> gear:
+    [{eid, sid, slot, name, enhancement_level, refine_level,
+    gear_level, quality, quality_key, quality_label, red, troop,
+    troop_label}]), o nada (entonces {}). El arma exclusiva puede
+    venir aparte en `exclusive_gear` con su propio nivel."""
     gear = {}
     raw = _ci_get(hero, "gear", "equipment", "hero_gear", "items", "loadout")
     if isinstance(raw, dict):
         for slot in GEAR_SLOTS:
-            level = _gear_level(_ci_get(raw, slot)) or _gear_level(raw.get(slot))
-            if level is not None:
-                gear[slot] = level
+            piece = _parse_hero_gear_item(_ci_get(raw, slot)) \
+                or _parse_hero_gear_item(raw.get(slot))
+            if piece is not None:
+                gear[slot] = piece
         # Claves con nombres de pieza en vez de huecos.
         for key, item in raw.items():
             slot = _gear_slot_for({"slot": key, "name": key})
             if slot and slot not in gear:
-                level = _gear_level(item)
-                if level is not None:
-                    gear[slot] = level
+                piece = _parse_hero_gear_item(item)
+                if piece is not None:
+                    gear[slot] = piece
     elif isinstance(raw, list):
         for item in raw:
             if not isinstance(item, dict):
                 continue
             slot = _gear_slot_for(item)
             if slot and slot not in gear:
-                level = _gear_level(item)
-                if level is not None:
-                    gear[slot] = level
+                piece = _parse_hero_gear_item(item)
+                if piece is not None:
+                    gear[slot] = piece
+    # Arma exclusiva aparte (exclusive_gear, solo nivel, sin
+    # calidad/mejora en el esquema): solo si no vino en `gear`.
+    if "weapon" not in gear:
+        piece = _parse_hero_gear_item(
+            _ci_get(hero, "exclusive_gear", "exclusive",
+                    "exclusive_weapon"))
+        if piece is not None:
+            gear["weapon"] = piece
     return gear
+
+
+def _hero_troop(entry: dict) -> str | None:
+    """Clase de tropa del héroe (infantry/lancer/marksman), si la API
+    la trae (claves "class"/"troop"/...). Solo se usa para elegir el
+    set de iconos de equipo correcto; si no viene, None (el render
+    usa Infantería). Nunca se inventa una clase."""
+    if not isinstance(entry, dict):
+        return None
+    raw = _ci_get(entry, "class", "troop", "troop_type", "troop_class",
+                  "class_type")
+    if raw is None:
+        return None
+    text = str(raw).lower()
+    for troop, words in (("infantry", ("infantr", "infanter")),
+                         ("lancer", ("lancer", "lancero")),
+                         ("marksman", ("marksman", "tirador", "marks"))):
+        if any(w in text for w in words):
+            return troop
+    return None
+
+
+def _hero_slug(name) -> str:
+    """Nombre de héroe normalizado para buscar su arma exclusiva
+    ("Wu Ming" -> "wu-ming", "Natalia" -> "natalia")."""
+    s = str(name or "").strip().lower().replace("'", "")
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s
 
 
 def _parse_skills(hero: dict) -> str | None:
@@ -920,6 +1087,7 @@ def _parse_hero(entry) -> dict | None:
         "stars": str(stars) if stars is not None else "—",
         "skills": _parse_skills(entry) or "—",
         "gear": _parse_hero_gear(entry),
+        "troop": _hero_troop(entry),
     }
 
 
@@ -1091,7 +1259,7 @@ def _hero_score(heroes: list, lang: str = "es") -> tuple[float | None, str]:
         skills = _parse_skills(hero) or "—"
         nums = [int(x) for x in str(skills).split("-") if x.strip().isdigit()]
         gear = hero.get("gear") or {}
-        gear_levels = [_digits_int(v) for v in gear.values()]
+        gear_levels = [_digits_int(_gear_level_of(v)) for v in gear.values()]
         gear_levels = [v for v in gear_levels if v is not None]
         level_s = _clip01((level or 0) / 80)
         star_s = _clip01((stars or 0) / 30) if (stars or 0) > 5 else _clip01((stars or 0) / 5)
@@ -1330,6 +1498,34 @@ _CHIEF_LOGO = os.path.join(
 _CHIEF_GEAR_ZIP = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), os.pardir,
     "assets", "chief-gear.zip")
+# Retratos de héroes para la tarjeta /arena (imagen): 33 retratos de la
+# guía de héroes (Gen 8-18; Gen 19 Balor/Luca/Aurora no tiene retrato).
+# Igual que el equipo de gobernador: el zip es lo que se sube a GitHub
+# y el render lo extrae si falta la carpeta (ver
+# _ensure_hero_portraits); sin retrato, la casilla lleva la inicial.
+_HERO_PORTRAITS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "hero-portraits")
+_HERO_PORTRAITS_ZIP = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "hero-portraits.zip")
+# Iconos del equipo de héroe para /arena (imagen): iconos REALES del
+# juego (gacha-data.com, 1 dic 2026) en assets/hero-gear/: las 4 piezas
+# genéricas en calidad 5 por clase (goggles/gauntlets/belt/boots-
+# <infantry|lancer|marksman>-5.png) y el arma exclusiva de cada héroe
+# legendario (exclusive-<heroe>.png, 51 héroes; sin archivo para Gen 19
+# Balor/Luca/Aurora, Gatot, Eleonora, Dominic o Eleanor). Whiteout
+# Stats solo da el NIVEL del equipo, no la calidad: se usa siempre la
+# calidad 5. Sin clase conocida se usa Infantería; sin icono de archivo
+# el render dibuja un glifo simple con PIL (ver
+# assets/hero-gear/README.md). Respaldo: assets/hero-gear.zip con los
+# mismos PNG (se reconstruye cada vez que cambien los iconos).
+_HERO_GEAR_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "hero-gear")
+_HERO_GEAR_ZIP = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "hero-gear.zip")
 _CHIEF_ICON_SUFFIX = {
     "uncommon": "poco-comun", "rare": "raro", "epic": "epico",
     "epicc1": "epico-c1", "mythic": "mitico", "mythicc1": "mitico-c1",
@@ -1437,6 +1633,361 @@ def _chief_card_label(piece: dict, lang: str) -> str:
     if slot and slot in labels:
         return labels[slot]
     return piece.get("label") or "Pieza"
+
+
+def _ensure_hero_portraits() -> bool:
+    """Garantiza la carpeta de retratos antes de dibujar /arena (imagen).
+
+    Igual que _ensure_chief_gear_assets: si assets/hero-portraits/ ya
+    tiene imágenes, no hace nada; si falta o está vacía y existe
+    assets/hero-portraits.zip, lo extrae ahí. Nunca levanta una
+    excepción: si no hay zip o falla, devuelve False y el render usa
+    iniciales en vez de retratos."""
+    try:
+        if os.path.isdir(_HERO_PORTRAITS_DIR) and any(
+                f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+                for f in os.listdir(_HERO_PORTRAITS_DIR)):
+            return True
+    except Exception:
+        pass
+    if not os.path.isfile(_HERO_PORTRAITS_ZIP):
+        return False
+    try:
+        import zipfile
+        os.makedirs(_HERO_PORTRAITS_DIR, exist_ok=True)
+        with zipfile.ZipFile(_HERO_PORTRAITS_ZIP) as zf:
+            zf.extractall(_HERO_PORTRAITS_DIR)
+        return any(f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+                   for f in os.listdir(_HERO_PORTRAITS_DIR))
+    except Exception:
+        logger.warning(
+            "TKA Oracle: no se pudo extraer assets/hero-portraits.zip, "
+            "tarjeta de arena sin retratos")
+        return False
+
+
+def _hero_portrait_path(name) -> str | None:
+    """Ruta del retrato de un héroe por su nombre ("Gatot" ->
+    assets/hero-portraits/gatot.webp). Sin archivo (p. ej. Gen 19
+    Balor/Luca/Aurora, sin retrato) -> None: la casilla lleva la
+    inicial, nunca se inventa un retrato."""
+    stem = str(name or "").strip().lower()
+    if not stem or not os.path.isdir(_HERO_PORTRAITS_DIR):
+        return None
+    try:
+        for fname in os.listdir(_HERO_PORTRAITS_DIR):
+            if os.path.splitext(fname)[0].lower() == stem:
+                return os.path.join(_HERO_PORTRAITS_DIR, fname)
+    except Exception:
+        pass
+    return None
+
+
+# Nombres de archivo aceptados para el icono de cada hueco de equipo
+# de héroe (el primero que exista en assets/hero-gear/).
+# Iconos REALES del juego (gacha-data.com, 1 dic 2026): las 4 piezas
+# genéricas en calidad 5 por clase (goggles/gauntlets/belt/boots-
+# <infantry|lancer|marksman>-5.png) y el arma exclusiva de cada héroe
+# legendario (exclusive-<heroe>.png, 51 héroes). Si la clase del héroe
+# no viene en los datos se usa Infantería; sin arma exclusiva conocida
+# (Gen 19, Eleonora, Dominic, Eleanor) el hueco de arma dibuja el
+# glifo con PIL, nunca un icono inventado. Los nombres viejos
+# (weapon.png, sword.png...) se conservan como respaldo, por si los
+# iconos generados con Gemini llegan con ese nombre.
+_HERO_GEAR_NAMES = {
+    "weapon": ("weapon.png", "sword.png", "arma.png"),
+    "helmet": ("helmet.png", "helm.png", "casco.png"),
+    "gloves": ("gloves.png", "glove.png", "gauntlets.png", "guantes.png"),
+    "chest": ("chest.png", "armor.png", "armour.png", "pechera.png",
+              "coat.png"),
+    "boots": ("boots.png", "boot.png", "botas.png"),
+}
+# Hueco -> archivo genérico real por clase (calidad 5). Whiteout Stats
+# solo da el NIVEL del equipo, no la calidad: se usa siempre la
+# calidad 5 (la más alta, la que más se parece a la tarjeta de Oracle).
+_HERO_GEAR_REAL = {
+    "helmet": "goggles-{cls}-5.png",
+    "gloves": "gauntlets-{cls}-5.png",
+    "chest": "belt-{cls}-5.png",
+    "boots": "boots-{cls}-5.png",
+}
+
+
+def _ensure_hero_gear_assets() -> bool:
+    """Garantiza la carpeta de iconos de equipo de héroe antes de
+    dibujar una tarjeta de arena. Misma lógica que
+    _ensure_chief_gear_assets(): llamado en tiempo de render (no en
+    import); si assets/hero-gear/ ya tiene PNGs, no hace nada. Si falta
+    o está vacía y existe assets/hero-gear.zip, lo extrae ahí (el zip
+    lleva los 5 iconos en su nivel superior). Nunca levanta una
+    excepción: si no hay zip, está corrupto o la extracción falla,
+    devuelve False y el render dibuja los glifos con PIL."""
+    try:
+        if os.path.isdir(_HERO_GEAR_DIR) and any(
+                f.endswith(".png")
+                for f in os.listdir(_HERO_GEAR_DIR)):
+            return True
+    except Exception:
+        pass
+    if not os.path.isfile(_HERO_GEAR_ZIP):
+        return False
+    try:
+        import zipfile
+        os.makedirs(_HERO_GEAR_DIR, exist_ok=True)
+        with zipfile.ZipFile(_HERO_GEAR_ZIP) as zf:
+            zf.extractall(_HERO_GEAR_DIR)
+        return any(f.endswith(".png")
+                   for f in os.listdir(_HERO_GEAR_DIR))
+    except Exception:
+        logger.warning(
+            "TKA Oracle: no se pudo extraer assets/hero-gear.zip, "
+            "tarjeta de arena con glifos dibujados")
+        return False
+
+
+def _hero_gear_icon_path(slot: str | None, hero_name=None,
+                         hero_class: str | None = None) -> str | None:
+    """Icono de archivo para una pieza de equipo de héroe.
+    - Arma: el arma exclusiva del héroe (exclusive-<heroe>.png) si se
+      conoce; si no, los nombres genéricos viejos (weapon.png...).
+    - Casco/Guantes/Pecho/Botas: el icono real del juego en calidad 5
+      de la clase del héroe (goggles/gauntlets/belt/boots-<clase>-5.png);
+      sin clase conocida se usa Infantería.
+    Sin archivo -> None y el render dibuja un glifo con PIL: unos
+    iconos generados (p. ej. con Gemini) pueden sustituir a los
+    dibujados sin tocar el código."""
+    if not slot:
+        return None
+    if slot == "weapon" and hero_name:
+        path = os.path.join(_HERO_GEAR_DIR,
+                            f"exclusive-{_hero_slug(hero_name)}.png")
+        if os.path.isfile(path):
+            return path
+    if slot in _HERO_GEAR_REAL:
+        cls = (hero_class if hero_class in ("infantry", "lancer",
+                                            "marksman")
+               else "infantry")
+        path = os.path.join(_HERO_GEAR_DIR,
+                            _HERO_GEAR_REAL[slot].format(cls=cls))
+        if os.path.isfile(path):
+            return path
+    for fname in _HERO_GEAR_NAMES.get(slot, (f"{slot}.png",)):
+        path = os.path.join(_HERO_GEAR_DIR, fname)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _draw_hero_gear_glyph(draw, slot: str, x: int, y: int, size: int,
+                          color) -> None:
+    """Glifo simple de una pieza de equipo de héroe, dibujado con PIL
+    dentro del cuadrado (x, y, size). Solo se usa si no hay icono de
+    archivo en assets/hero-gear/."""
+    s = size
+    if slot == "weapon":
+        # Espada en diagonal: hoja, guarda y empuñadura.
+        draw.line([(x + 0.24 * s, y + 0.76 * s), (x + 0.68 * s, y + 0.32 * s)],
+                  fill=color, width=max(6, size // 9))
+        draw.line([(x + 0.20 * s, y + 0.68 * s), (x + 0.36 * s, y + 0.84 * s)],
+                  fill=color, width=max(5, size // 12))
+        draw.line([(x + 0.68 * s, y + 0.32 * s), (x + 0.80 * s, y + 0.20 * s)],
+                  fill=color, width=max(6, size // 9))
+    elif slot == "helmet":
+        # Cúpula + visera.
+        draw.pieslice([x + 0.18 * s, y + 0.16 * s, x + 0.82 * s, y + 0.78 * s],
+                      start=180, end=360, fill=color)
+        draw.rounded_rectangle([x + 0.12 * s, y + 0.66 * s,
+                                x + 0.88 * s, y + 0.80 * s],
+                               radius=max(4, size // 20), fill=color)
+    elif slot == "gloves":
+        # Manopla: palma redondeada + pulgar.
+        draw.rounded_rectangle([x + 0.26 * s, y + 0.18 * s,
+                                x + 0.74 * s, y + 0.82 * s],
+                               radius=max(8, size // 8), fill=color)
+        draw.ellipse([x + 0.12 * s, y + 0.42 * s,
+                      x + 0.32 * s, y + 0.66 * s], fill=color)
+    elif slot == "chest":
+        # Pechera: hombros anchos, cuerpo recto.
+        draw.polygon([(x + 0.20 * s, y + 0.22 * s), (x + 0.80 * s, y + 0.22 * s),
+                      (x + 0.88 * s, y + 0.42 * s), (x + 0.76 * s, y + 0.82 * s),
+                      (x + 0.24 * s, y + 0.82 * s), (x + 0.12 * s, y + 0.42 * s)],
+                     fill=color)
+    elif slot == "boots":
+        # Bota en L: caña + pie.
+        draw.polygon([(x + 0.30 * s, y + 0.16 * s), (x + 0.56 * s, y + 0.16 * s),
+                      (x + 0.56 * s, y + 0.58 * s), (x + 0.82 * s, y + 0.64 * s),
+                      (x + 0.82 * s, y + 0.82 * s), (x + 0.30 * s, y + 0.82 * s)],
+                     fill=color)
+    else:
+        draw.ellipse([x + 0.25 * s, y + 0.25 * s,
+                      x + 0.75 * s, y + 0.75 * s], fill=color)
+
+
+def render_arena_card(heroes: list, player_line: str,
+                      labyrinth=None, lang: str = "es") -> bytes | None:
+    """Dibuja la tarjeta de imagen Arena Lineup (1200x1600 PNG), estilo
+    la tarjeta de Oracle: cabecera azul-hielo TKA BOT con nombre,
+    estado y Laberinto, y 5 filas con el retrato de cada héroe, su
+    nivel/estrellas/habilidades y sus 5 piezas de equipo con su nivel.
+
+    `heroes` es la lista de _parse_heroes (nombre, nivel, estrellas,
+    habilidades, equipo por hueco con nivel, mejora y calidad).
+    Cada casilla genérica (Casco/Guantes/Pecho/Botas) usa el color de
+    fondo de su calidad como Oracle (Común gris, Poco común verde,
+    Raro azul, Épico morado, Mítico dorado, Legendario rojo) y
+    muestra la mejora (+N) como insignia arriba a la derecha; el
+    "Nv. X" de abajo sigue siendo el gear_level. Sin calidad (o con
+    red true sin calidad -> rojo Legendario) la casilla queda en el
+    azul-hielo neutro de antes, sin calidad inventada. El hueco de
+    arma lleva el arma exclusiva del héroe cuando se conoce y
+    siempre usa azul-hielo (el esquema no le da calidad ni mejora).
+    Los iconos son los reales del juego en calidad 5 (ver
+    _hero_gear_icon_path). Héroe sin retrato -> casilla con su
+    inicial; pieza sin nivel -> casilla gris. Sin héroes -> None
+    (no hay nada que dibujar)."""
+    heroes = [h for h in (heroes or []) if isinstance(h, dict)][:5]
+    if not heroes:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        logger.warning("TKA Oracle: PIL no disponible, sin tarjeta de arena")
+        return None
+    _ensure_hero_portraits()
+    _ensure_hero_gear_assets()
+    W, H = 1200, 1600
+    NAVY = (10, 24, 48)
+    LIGHT = (200, 220, 245)
+    BLUE = (0, 200, 255)
+    ICE = (58, 130, 200)
+    img = Image.new("RGB", (W, H), NAVY)
+    d = ImageDraw.Draw(img, "RGBA")
+
+    # Cabecera
+    if os.path.isfile(_CHIEF_LOGO):
+        try:
+            logo = Image.open(_CHIEF_LOGO).convert("RGBA")
+            logo = logo.resize((120, 120), Image.LANCZOS)
+            img.paste(logo, (45, 28), logo)
+        except Exception:
+            pass
+    d.text((185, 48), _plain(_t(lang, "arena_img_title")),
+           font=_chief_card_font(52, True), fill="white")
+    d.text((60, 168), _plain(player_line), font=_chief_card_font(29),
+           fill=LIGHT)
+    if labyrinth is not None:
+        d.rounded_rectangle([860, 36, 1155, 128], radius=18,
+                            fill=(24, 60, 110), outline=BLUE, width=3)
+        d.text((1007, 46), _plain(_t(lang, "f_labyrinth")),
+               font=_chief_card_font(26, True), fill=LIGHT, anchor="ma")
+        d.text((1007, 78), _num(labyrinth),
+               font=_chief_card_font(40, True), fill="white", anchor="ma")
+
+    # Filas de héroe
+    y = 215
+    for hero in heroes:
+        name = _plain(hero.get("name", "?"))
+        # Retrato 200x200 (o inicial si no hay archivo).
+        px, py, ps = 40, y + 25, 200
+        portrait = _hero_portrait_path(hero.get("name"))
+        pasted = False
+        if portrait:
+            try:
+                pic = Image.open(portrait).convert("RGBA")
+                pic = pic.resize((ps, ps), Image.LANCZOS)
+                mask = Image.new("L", (ps, ps), 0)
+                md = ImageDraw.Draw(mask)
+                md.rounded_rectangle([0, 0, ps - 1, ps - 1], radius=24, fill=255)
+                img.paste(pic, (px, py), mask)
+                pasted = True
+            except Exception:
+                pasted = False
+        if not pasted:
+            d.rounded_rectangle([px, py, px + ps - 1, py + ps - 1],
+                                radius=24, fill=(24, 60, 110))
+            initial = (name[:1] or "?").upper()
+            d.text((px + ps // 2, py + ps // 2 - 70),
+                   initial, font=_chief_card_font(110, True),
+                   fill=LIGHT, anchor="ma")
+        d.rounded_rectangle([px, py, px + ps - 1, py + ps - 1],
+                            radius=24, outline=BLUE, width=4)
+        # Nombre y línea de nivel/estrellas/habilidades.
+        d.text((265, y + 4), _fit_text(d, name, _chief_card_font(36, True), 880),
+               font=_chief_card_font(36, True), fill="white")
+        line = (f"{_t(lang, 'lvl_abbr')} {hero.get('level', '—')}  •  "
+                f"{hero.get('stars', '—')}★  •  "
+                f"{_t(lang, 'skills_label')} {hero.get('skills', '—')}")
+        d.text((265, y + 56), _plain(line), font=_chief_card_font(30),
+               fill=LIGHT)
+        # 5 casillas de equipo con su nivel, mejora y calidad.
+        gear = hero.get("gear") or {}
+        for i, slot in enumerate(GEAR_SLOTS):
+            tx = 265 + i * 168
+            ty = y + 100
+            ts = 150
+            piece = gear.get(slot)
+            if piece is None:
+                d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
+                                    radius=20, fill=(160, 170, 185),
+                                    outline=(120, 130, 145), width=4)
+                d.text((tx + ts // 2, ty + ts // 2 - 22), "—",
+                       font=_chief_card_font(40, True), fill=(70, 80, 95),
+                       anchor="ma")
+                continue
+            level = _gear_level_of(piece)
+            if level is None:
+                d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
+                                    radius=20, fill=(160, 170, 185),
+                                    outline=(120, 130, 145), width=4)
+                d.text((tx + ts // 2, ty + ts // 2 - 22), "—",
+                       font=_chief_card_font(40, True), fill=(70, 80, 95),
+                       anchor="ma")
+                continue
+            # Fondo por calidad (el arma exclusiva siempre azul-hielo).
+            bg = ICE if slot == "weapon" else _gear_tile_bg(piece)
+            d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
+                                radius=20, fill=bg, outline=BLUE, width=4)
+            icon_path = _hero_gear_icon_path(
+                slot, hero.get("name"), hero.get("troop"))
+            if icon_path:
+                try:
+                    icon = Image.open(icon_path).convert("RGBA")
+                    icon = icon.resize((104, 104), Image.LANCZOS)
+                    img.paste(icon, (tx + 23, ty + 8), icon)
+                except Exception:
+                    icon_path = None
+            if not icon_path:
+                _draw_hero_gear_glyph(d, slot, tx + 23, ty + 8, 104,
+                                      (235, 242, 250))
+            # Insignia de mejora (+N) arriba a la derecha, como Oracle
+            # (solo en las 4 piezas genéricas, no en el arma).
+            enh = piece.get("enhancement_level") \
+                if isinstance(piece, dict) else None
+            if enh is not None and slot != "weapon":
+                text = str(enh)
+                bfont = _chief_card_font(24, True)
+                tw = d.textbbox((0, 0), text, font=bfont)[2]
+                bw, bh = tw + 16, 34
+                bx2, by1 = tx + ts - 6, ty + 6
+                bx1 = bx2 - bw
+                d.rounded_rectangle([bx1, by1, bx2, by1 + bh],
+                                    radius=14, fill=(245, 245, 245))
+                d.text(((bx1 + bx2) // 2, by1 + 3), text,
+                       font=bfont, fill=NAVY, anchor="ma")
+            d.rounded_rectangle([tx + 4, ty + 106, tx + ts - 5, ty + ts - 5],
+                                radius=12, fill=NAVY)
+            d.text((tx + ts // 2, ty + 112),
+                   f"{_t(lang, 'lvl_abbr')} {level}",
+                   font=_chief_card_font(30, True), fill="white", anchor="ma")
+        y += 266
+
+    d.text((60, H - 52), "TKA BOT  •  The Kings Assemble",
+           font=_chief_card_font(30, True), fill=BLUE)
+
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def render_chief_gear_card(pieces: list, player_line: str,
@@ -3142,6 +3693,26 @@ class TkaOracle(commands.Cog):
                 return
             alliance = p.get("alliance") or {}
             lab = _labyrinth_score(p, data)
+            # Tarjeta de imagen (como Oracle); si PIL falla, la tarjeta
+            # de texto de antes para no dejar el comando sin respuesta.
+            try:
+                png = await asyncio.to_thread(
+                    render_arena_card, heroes,
+                    _gear_player_line(p, fid), lab, lang)
+            except Exception as exc:
+                logger.warning("TKA Oracle: no se pudo dibujar la arena: %s", exc)
+                png = None
+            if png:
+                caption = _t(lang, "arena_caption",
+                             name=p.get("nick_name", "Jugador"),
+                             kid=p.get("kid", "—"),
+                             lab=_num(lab) if lab is not None else "—",
+                             fid=p.get("fid", fid))
+                if note:
+                    caption = f"{caption}\n{note}"
+                await self._send_file(interaction, png, f"arena-{fid}.png",
+                                      caption)
+                return
             embed = _card(
                 f"Arena Lineup — {p.get('nick_name', 'Jugador')}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
                 lang=lang,
@@ -3156,7 +3727,7 @@ class TkaOracle(commands.Cog):
                 gear = hero["gear"]
                 if gear:
                     gear_text = "  •  ".join(
-                        f"{labels[slot]} {_t(lang, 'lvl_abbr')} {gear[slot]}" for slot in GEAR_SLOTS if slot in gear
+                        f"{labels[slot]} {_t(lang, 'lvl_abbr')} {_gear_level_of(gear[slot])}" for slot in GEAR_SLOTS if slot in gear
                     )
                 else:
                     gear_text = _t(lang, "hero_gear_unavailable")
