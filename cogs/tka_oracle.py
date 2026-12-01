@@ -99,6 +99,8 @@ I18N = {
         "f_rank_furnace": "🏆 Rank horno (estado)", "f_troops": "🪖 Tropas",
         "f_chief": "🛡️ Equipo de gobernador", "f_fid": "🆔 FID",
         "f_dup": "⚠️ Nombre duplicado", "f_labyrinth": "🌀 Laberinto",
+        "f_office": "👑 Cargo en la alianza", "f_transfer": "✈️ Transfer Score",
+        "f_shield": "🛡️ Escudo", "f_other_ranks": "📊 Otros rankings",
         "f_players": "👥 Jugadores", "f_alliances": "🏰 Alianzas",
         "f_total_power": "⚡ Poder total", "f_total_kills": "⚔️ Kills totales",
         "f_avg_power": "📈 Poder promedio", "f_state_age": "🎂 Edad del estado",
@@ -158,6 +160,8 @@ I18N = {
         "prep_cd_dhm": "{d} días, {h} h y {m} min",
         "prep_cd_hm": "{h} h y {m} min",
         "prep_cd_m": "{m} min",
+        "prep_frosty_note": "Puntos por día: necesitan Frosty ($4/mes) en Whiteout Stats, así que no los puedo mostrar. No invento puntos.",
+        "prep_no_svs_x": "Whiteout Stats todavía no publica el SvS de este estado (o no hay temporada en curso). Inténtalo más cerca de la pelea.",
         "sim_desc_mode": "Modo: {mode}",
         "sim_desc_est": "Estimación: {winner} ganaría con **{prob}** de probabilidad estimada.",
         "sim_desc_conf": "Confianza de la estimación: {conf} ({n} factores con datos de los dos lados).",
@@ -217,6 +221,8 @@ I18N = {
         "f_rank_furnace": "🏆 Furnace rank (state)", "f_troops": "🪖 Troops",
         "f_chief": "🛡️ Governor gear", "f_fid": "🆔 FID",
         "f_dup": "⚠️ Duplicate name", "f_labyrinth": "🌀 Labyrinth",
+        "f_office": "👑 Alliance role", "f_transfer": "✈️ Transfer Score",
+        "f_shield": "🛡️ Shield", "f_other_ranks": "📊 Other rankings",
         "f_players": "👥 Players", "f_alliances": "🏰 Alliances",
         "f_total_power": "⚡ Total power", "f_total_kills": "⚔️ Total kills",
         "f_avg_power": "📈 Average power", "f_state_age": "🎂 State age",
@@ -276,6 +282,8 @@ I18N = {
         "prep_cd_dhm": "{d} days, {h} h and {m} min",
         "prep_cd_hm": "{h} h and {m} min",
         "prep_cd_m": "{m} min",
+        "prep_frosty_note": "Daily points need Frosty ($4/month) in Whiteout Stats, so I cannot show them. I do not make up points.",
+        "prep_no_svs_x": "Whiteout Stats does not publish this state's SvS yet (or there is no season in progress). Try again closer to the battle.",
         "sim_desc_mode": "Mode: {mode}",
         "sim_desc_est": "Estimate: {winner} would win with an estimated probability of **{prob}**.",
         "sim_desc_conf": "Estimate confidence: {conf} ({n} factors with data on both sides).",
@@ -335,6 +343,8 @@ I18N = {
         "f_rank_furnace": "🏆 Ranking pieca (stan)", "f_troops": "🪖 Oddziały",
         "f_chief": "🛡️ Ekwipunek gubernatora", "f_fid": "🆔 FID",
         "f_dup": "⚠️ Zduplikowana nazwa", "f_labyrinth": "🌀 Labirynt",
+        "f_office": "👑 Rola w sojuszu", "f_transfer": "✈️ Wynik transferu",
+        "f_shield": "🛡️ Tarcza", "f_other_ranks": "📊 Inne rankingi",
         "f_players": "👥 Gracze", "f_alliances": "🏰 Sojusze",
         "f_total_power": "⚡ Całkowita moc", "f_total_kills": "⚔️ Całkowite zabójstwa",
         "f_avg_power": "📈 Średnia moc", "f_state_age": "🎂 Wiek stanu",
@@ -394,6 +404,8 @@ I18N = {
         "prep_cd_dhm": "{d} dni, {h} godz. i {m} min",
         "prep_cd_hm": "{h} godz. i {m} min",
         "prep_cd_m": "{m} min",
+        "prep_frosty_note": "Dzienne punkty wymagają Frosty (4 $/mies.) w Whiteout Stats, więc nie mogę ich pokazać. Nie wymyślam punktów.",
+        "prep_no_svs_x": "Whiteout Stats nie publikuje jeszcze SvS tego stanu (albo nie trwa żaden sezon). Spróbuj ponownie bliżej bitwy.",
         "sim_desc_mode": "Tryb: {mode}",
         "sim_desc_est": "Szacunek: {winner} wygrałby z szacowanym prawdopodobieństwem **{prob}**.",
         "sim_desc_conf": "Pewność szacunku: {conf} ({n} czynników z danymi po obu stronach).",
@@ -487,20 +499,20 @@ HELP_BODY = {
         "Todo sale como tarjeta azul hielo de **TKA BOT**.\n\n"
         "• **/jugador** `Zakponeck` — tarjeta de un jugador, con su equipo de gobernador\n"
         "• **/equipo** `Zakponeck` — tarjeta con IMAGEN del equipo de gobernador de un jugador (Oracle no la tiene)\n"
-        "• **/arena** `Bagtur` — Arena Lineup: sus 5 héroes y el equipo de cada uno\n"
-        "• **/simular** `Zakponeck` `Bagtur` — simulador de batalla (ESTIMACIÓN, no garantizada)\n"
-        "• **/comparar** `Zakponeck` `Bagtur` — los dos jugadores lado a lado en una imagen (equipo de gobernador y top 3 héroes), con los números reales y una línea de ventaja ESTIMADA (mismo estimador que /simular)\n"
+        "• **/arena** `jugador` — Arena Lineup: sus 5 héroes y el equipo de cada uno\n"
+        "• **/simular** `jugador1` `jugador2` — simulador de batalla (ESTIMACIÓN, no garantizada)\n"
+        "• **/comparar** `jugador1` `jugador2` — los dos jugadores lado a lado en una imagen (equipo de gobernador y top 3 héroes), con los números reales y una línea de ventaja ESTIMADA (mismo estimador que /simular)\n"
         "• **/top-hornos** `10` — top jugadores por horno (y luego por poder), de la base local del bot\n"
         "• **/namewatch** `Zakponeck` — historial de cambios de nombre del jugador\n"
-        "• **/alianza** `2087` `TKA` — tarjeta de una alianza y su top 10\n"
-        "• **/estado** `2087` — resumen del estado y sus tops\n"
-        "• **/prep** `2087` — SvS: próxima batalla con cuenta atrás (el detalle por día necesita Frosty $4/mes)\n"
+        "• **/alianza** `estado` `alianza` — tarjeta de una alianza y su top 10\n"
+        "• **/estado** `estado` — resumen del estado y sus tops\n"
+        "• **/prep** `estado` — SvS: próxima batalla con cuenta atrás (el detalle por día necesita Frosty $4/mes)\n"
         "• **/find** `Zakponeck` — coordenadas y escudo de un jugador\n"
-        "• **/leaderboard** `2087` — top 10 de jugadores por poder\n"
-        "• **/top** `2087` — top 10 de alianzas por poder\n"
-        "• **/pulse** — resumen del estado 2087 y de la base del bot\n"
+        "• **/leaderboard** `estado` — top 10 de jugadores por poder\n"
+        "• **/top** `estado` — top 10 de alianzas por poder\n"
+        "• **/pulse** — resumen de tu estado y de la base del bot\n"
         "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
-        "• **/hive** `2087` `TKA` — colmena en texto, con coordenadas y escudo\n"
+        "• **/hive** `estado` `alianza` — colmena en texto, con coordenadas y escudo\n"
         "• **/idioma** `polski` — tu idioma para las tarjetas: español, inglés o polaco\n\n"
         "Los datos pueden tener hasta 1 hora de retraso y quedan en caché "
         "10 minutos. La llave es la misma de Player Sync (/settings → API Key)."
@@ -510,20 +522,20 @@ HELP_BODY = {
         "Everything comes out as a blue-ice **TKA BOT** card.\n\n"
         "• **/jugador** `Zakponeck` — a player's card, with their governor gear\n"
         "• **/equipo** `Zakponeck` — IMAGE card of a player's governor gear (Oracle does not have it)\n"
-        "• **/arena** `Bagtur` — Arena Lineup: their 5 heroes and each hero's gear\n"
-        "• **/simular** `Zakponeck` `Bagtur` — battle simulator (ESTIMATE, not guaranteed)\n"
-        "• **/comparar** `Zakponeck` `Bagtur` — both players side by side in one image (governor gear and top 3 heroes), with the real numbers and an ESTIMATED advantage line (same estimator as /simular)\n"
+        "• **/arena** `player` — Arena Lineup: their 5 heroes and each hero's gear\n"
+        "• **/simular** `player1` `player2` — battle simulator (ESTIMATE, not guaranteed)\n"
+        "• **/comparar** `player1` `player2` — both players side by side in one image (governor gear and top 3 heroes), with the real numbers and an ESTIMATED advantage line (same estimator as /simular)\n"
         "• **/top-hornos** `10` — top players by furnace (then by power), from the bot's local database\n"
         "• **/namewatch** `Zakponeck` — a player's name-change history\n"
-        "• **/alianza** `2087` `TKA` — an alliance card and its top 10\n"
-        "• **/estado** `2087` — state summary and its leaderboards\n"
-        "• **/prep** `2087` — SvS: next battle with countdown (daily detail needs Frosty $4/month)\n"
+        "• **/alianza** `state` `alliance` — an alliance card and its top 10\n"
+        "• **/estado** `state` — state summary and its leaderboards\n"
+        "• **/prep** `state` — SvS: next battle with countdown (daily detail needs Frosty $4/month)\n"
         "• **/find** `Zakponeck` — a player's coordinates and shield\n"
-        "• **/leaderboard** `2087` — top 10 players by power\n"
-        "• **/top** `2087` — top 10 alliances by power\n"
-        "• **/pulse** — summary of state 2087 and the bot's database\n"
+        "• **/leaderboard** `state` — top 10 players by power\n"
+        "• **/top** `state` — top 10 alliances by power\n"
+        "• **/pulse** — summary of your state and the bot's database\n"
         "• **/transfers** — what we actually know about transfers (no invented dates)\n"
-        "• **/hive** `2087` `TKA` — hive as text, with coordinates and shield\n"
+        "• **/hive** `state` `alliance` — hive as text, with coordinates and shield\n"
         "• **/idioma** `polski` — your language for the cards: Spanish, English or Polish\n\n"
         "Data may be up to 1 hour old and stays cached for 10 minutes. "
         "The key is the same one as Player Sync (/settings → API Key)."
@@ -533,20 +545,20 @@ HELP_BODY = {
         "Wszystko wychodzi jako niebiesko-lodowa karta **TKA BOT**.\n\n"
         "• **/jugador** `Zakponeck` — karta gracza, z jego ekwipunkiem gubernatora\n"
         "• **/equipo** `Zakponeck` — karta ze ZDJĘCIEM ekwipunku gubernatora gracza (Oracle tego nie ma)\n"
-        "• **/arena** `Bagtur` — Skład Areny: jego 5 bohaterów i ekwipunek każdego z nich\n"
-        "• **/simular** `Zakponeck` `Bagtur` — symulator bitwy (SZACUNEK, bez gwarancji)\n"
-        "• **/comparar** `Zakponeck` `Bagtur` — obaj gracze obok siebie na jednym obrazku (ekwipunek gubernatora i top 3 bohaterów), z prawdziwymi liczbami i linią SZACOWANEJ przewagi (ten sam estymator co /simular)\n"
+        "• **/arena** `gracz` — Skład Areny: jego 5 bohaterów i ekwipunek każdego z nich\n"
+        "• **/simular** `gracz1` `gracz2` — symulator bitwy (SZACUNEK, bez gwarancji)\n"
+        "• **/comparar** `gracz1` `gracz2` — obaj gracze obok siebie na jednym obrazku (ekwipunek gubernatora i top 3 bohaterów), z prawdziwymi liczbami i linią SZACOWANEJ przewagi (ten sam estymator co /simular)\n"
         "• **/top-hornos** `10` — najlepsi gracze według pieca (a potem według mocy), z lokalnej bazy bota\n"
         "• **/namewatch** `Zakponeck` — historia zmian nazwy gracza\n"
-        "• **/alianza** `2087` `TKA` — karta sojuszu i jego top 10\n"
-        "• **/estado** `2087` — podsumowanie stanu i jego rankingi\n"
-        "• **/prep** `2087` — SvS: następna bitwa z odliczaniem (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
+        "• **/alianza** `stan` `sojusz` — karta sojuszu i jego top 10\n"
+        "• **/estado** `stan` — podsumowanie stanu i jego rankingi\n"
+        "• **/prep** `stan` — SvS: następna bitwa z odliczaniem (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
         "• **/find** `Zakponeck` — współrzędne i tarcza gracza\n"
-        "• **/leaderboard** `2087` — top 10 graczy według mocy\n"
-        "• **/top** `2087` — top 10 sojuszy według mocy\n"
-        "• **/pulse** — podsumowanie stanu 2087 i bazy bota\n"
+        "• **/leaderboard** `stan` — top 10 graczy według mocy\n"
+        "• **/top** `stan` — top 10 sojuszy według mocy\n"
+        "• **/pulse** — podsumowanie twojego stanu i bazy bota\n"
         "• **/transfers** — to, co naprawdę wiemy o transferach (bez wymyślonych dat)\n"
-        "• **/hive** `2087` `TKA` — rój jako tekst, ze współrzędnymi i tarczą\n"
+        "• **/hive** `stan` `sojusz` — rój jako tekst, ze współrzędnymi i tarczą\n"
         "• **/idioma** `polski` — Twój język kart: hiszpański, angielski lub polski\n\n"
         "Dane mogą mieć do 1 godziny opóźnienia i zostają w pamięci "
         "podręcznej przez 10 minut. Klucz jest ten sam co w Player Sync "
@@ -702,6 +714,80 @@ def _rows_from(data) -> list:
             if isinstance(value, list):
                 return _as_list(value)
     return []
+
+
+_RANK_NAME_KEYS = ("nick_name", "nickname", "name", "player_name",
+                   "alliance_name", "tag", "abbr", "title")
+_RANK_POWER_KEYS = ("score", "power", "total_power", "value", "points")
+
+
+def _rank_row(row):
+    """Normaliza una fila de un tablero de ranks a (nombre, poder).
+
+    La forma JSON de GET /v1/states/{kid}/ranks no está documentada y
+    en vivo (1 dic 2026) las filas NO traían `nick_name`/`abbr` ni
+    `score`: eran dicts con otras claves, así que el render anterior
+    pintaba "1. ? — —". Aquí se buscan el nombre y el poder en todas
+    las claves plausibles, incluido un dict anidado `player`/`alliance`
+    y filas en forma de lista [nombre, poder]. Devuelve None si la
+    fila no tiene un nombre usable: esa fila no se pinta (y si ninguna
+    fila sirve, el tablero dice "Sin datos" en vez de "?"s). El poder
+    puede faltar: entonces se muestra "—". Nunca se inventa un nombre
+    ni un poder."""
+    if isinstance(row, (list, tuple)):
+        name = next((v for v in row if isinstance(v, str) and v.strip()), None)
+        power = next((v for v in row
+                      if isinstance(v, (int, float)) and not isinstance(v, bool)), None)
+        return (name.strip(), power) if name else None
+    if not isinstance(row, dict):
+        return None
+    inner = row
+    for nest in ("player", "alliance"):
+        if isinstance(row.get(nest), dict):
+            inner = row[nest]
+            break
+    name = None
+    for mapping in (inner, row):
+        for key in _RANK_NAME_KEYS:
+            value = mapping.get(key)
+            if isinstance(value, str) and value.strip():
+                name = value.strip()
+                break
+        if name:
+            break
+    # Alianza con abbr y nombre distintos: "[TKA] TheKingsAssemble".
+    abbr = inner.get("abbr") or row.get("abbr")
+    full = inner.get("name") or row.get("name")
+    if (isinstance(abbr, str) and abbr.strip()
+            and isinstance(full, str) and full.strip()
+            and abbr.strip() != full.strip()):
+        name = f"[{abbr.strip()}] {full.strip()}"
+    power = None
+    for mapping in (inner, row):
+        for key in _RANK_POWER_KEYS:
+            value = mapping.get(key)
+            if value is not None and value != "":
+                power = value
+                break
+        if power is not None:
+            break
+    if not name:
+        return None
+    return (name, power)
+
+
+def _rank_lines(rows, lang: str = "es") -> list | None:
+    """Líneas "1. **Nombre** — 1.05B" de un tablero de ranks, o None si
+    ninguna fila tiene un nombre usable (el llamador pone "Sin datos").
+    La numeración es continua: las filas sin nombre no dejan huecos."""
+    lineas = []
+    for row in (rows or [])[:10]:
+        parsed = _rank_row(row)
+        if parsed is None:
+            continue
+        name, power = parsed
+        lineas.append(f"{len(lineas) + 1}. **{name}** — {_power(power)}")
+    return lineas or None
 
 
 def _int0(value) -> int:
@@ -881,6 +967,80 @@ def _labyrinth_score(player: dict, data: dict) -> int | None:
             if isinstance(score, (int, float)):
                 return int(score)
     return None
+
+
+def _rank_pos(value) -> str | None:
+    """Posición de ranking estilo Oracle: 225 -> "#225". None si no es
+    un número (nunca se inventa una posición)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return f"#{int(value)}"
+    except (TypeError, ValueError):
+        return None
+
+
+def _rank_field(ranks: dict, rank_key: str, *legacy_keys: str) -> str:
+    """Posición "#N" de un tablero de `ranks` (https://api.whiteoutstats.com/,
+    sección `ranks`: power_rank, kills_rank, furnace_rank, labyrinth_rank,
+    migrant_rank).
+
+    Prefiere la clave *_rank de la documentación. Si solo vienen las
+    claves viejas (power, kills, furnace) y su valor parece una posición
+    (número pequeño, no un poder), usa ese valor. Si no hay nada usable,
+    "—"."""
+    if not isinstance(ranks, dict):
+        return "—"
+    pos = _rank_pos(_ci_get(ranks, rank_key))
+    if pos is not None:
+        return pos
+    for key in legacy_keys:
+        value = _ci_get(ranks, key)
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 < n < 100000:
+            return f"#{n}"
+    return "—"
+
+
+def _player_office(player: dict) -> str | None:
+    """Cargo del jugador en su alianza (R3, R4, R5...): `alliance.rank` /
+    `rank_label` de base, o el campo `office`. None si no viene."""
+    if not isinstance(player, dict):
+        return None
+    alliance = player.get("alliance") or {}
+    label = _ci_get(alliance, "rank_label")
+    if label is not None and str(label).strip():
+        return str(label).strip()
+    rank = _ci_get(alliance, "rank")
+    if isinstance(rank, (int, float)) and not isinstance(rank, bool):
+        return f"R{int(rank)}"
+    if isinstance(rank, str) and rank.strip():
+        text = rank.strip()
+        return text if text.upper().startswith("R") else f"R{text}"
+    office = _ci_get(player, "office")
+    if office is not None and str(office).strip():
+        return str(office).strip()
+    return None
+
+
+def _other_rank_lines(ranks: dict) -> list | None:
+    """Líneas "nombre: #posición" de `ranks.leaderboards` (tableros extra
+    como pet_power o hero_total, cada uno con `state_rank`). None si no
+    hay ninguna usable."""
+    if not isinstance(ranks, dict):
+        return None
+    lines = []
+    for row in _as_list(ranks.get("leaderboards")):
+        if not isinstance(row, dict):
+            continue
+        name = _ci_get(row, "name", "key", "board", "type")
+        pos = _rank_pos(_ci_get(row, "state_rank", "rank"))
+        if name and pos:
+            lines.append(f"{str(name).replace('_', ' ')}: {pos}")
+    return lines or None
 
 
 
@@ -2087,6 +2247,33 @@ def _svs_countdown_text(battle_utc, lang: str = "es", now=None) -> str:
     return _t(lang, "prep_countdown", countdown=cd)
 
 
+def _prep_countdown_field(embed, lang: str = "es", svs=None, data=None):
+    """Añade a un embed de /prep el campo de cuenta atrás SvS.
+
+    Usa el rival y la fecha de la API cuando vienen; si no, el
+    fallback guardado (S2162, 5 dic 2026), marcado como tal. Este
+    campo solo habla de la próxima batalla, nunca de puntos: por eso
+    /prep lo muestra aunque la llamada de puntos falle con 403
+    (llave gratis, sin Frosty) o con cualquier otro error, en vez de
+    devolver solo el error y esconder la cuenta atrás."""
+    svs = svs if isinstance(svs, dict) else {}
+    opp, battle = _svs_battle_info(svs, data)
+    from_fallback = opp is None or battle is None
+    if opp is None:
+        opp = _SVS_FALLBACK_OPPONENT
+    if battle is None:
+        battle = _SVS_FALLBACK_BATTLE
+    lines = [
+        _t(lang, "prep_rival_line", kid=opp),
+        f"📅 {_format_battle_time(battle, lang)}",
+        _svs_countdown_text(battle, lang),
+    ]
+    if from_fallback:
+        lines.append(_t(lang, "prep_fallback_note"))
+    embed.add_field(name=_t(lang, "prep_battle_f"),
+                    value="\n".join(lines), inline=False)
+
+
 # --- Cog ----------------------------------------------------------------------
 
 
@@ -2319,7 +2506,7 @@ class TkaOracle(commands.Cog):
 
     # -- /jugador --
 
-    @app_commands.command(name="jugador", description="Tarjeta estilo Oracle de un jugador: poder, horno, kills, alianza.")
+    @app_commands.command(name="jugador", description="Tarjeta estilo Oracle: poder, horno, kills, laberinto, transfer, ranks y alianza.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
     @_always_reply
     async def jugador(self, interaction: discord.Interaction, jugador: str):
@@ -2349,12 +2536,36 @@ class TkaOracle(commands.Cog):
         _field(embed, _t(lang, "f_kills"), _num(p.get("kills")))
         _field(embed, _t(lang, "f_vip"), p.get("vip", "—"))
         _field(embed, _t(lang, "f_alliance"), f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
+        office = _player_office(p)
+        if office:
+            _field(embed, _t(lang, "f_office"), office)
         _field(embed, _t(lang, "f_coords"), _coords(p, lang))
+        if p.get("shield_endtime"):
+            _field(embed, _t(lang, "f_shield"), _shield_text(p, lang))
         ranks = p.get("ranks") or {}
         if ranks:
-            _field(embed, _t(lang, "f_rank_power"), ranks.get("power", "—"))
-            _field(embed, _t(lang, "f_rank_kills"), ranks.get("kills", "—"))
-            _field(embed, _t(lang, "f_rank_furnace"), ranks.get("furnace", "—"))
+            # Antes se mostraba ranks["power"] (el valor del poder) como
+            # si fuera la posición; la posición es power_rank (#225).
+            _field(embed, _t(lang, "f_rank_power"), _rank_field(ranks, "power_rank", "power"))
+            _field(embed, _t(lang, "f_rank_kills"), _rank_field(ranks, "kills_rank", "kills"))
+            _field(embed, _t(lang, "f_rank_furnace"), _rank_field(ranks, "furnace_rank", "furnace"))
+            lab = _labyrinth_score(p, data)
+            lab_rank = _rank_field(ranks, "labyrinth_rank")
+            if lab is not None or lab_rank != "—":
+                value = _num(lab) if lab is not None else "—"
+                if lab_rank != "—":
+                    value = f"{value} · {lab_rank}"
+                _field(embed, _t(lang, "f_labyrinth"), value)
+            migrant = _ci_get(ranks, "migrant_score", "transfer_score")
+            migrant_rank = _rank_field(ranks, "migrant_rank")
+            if migrant is not None or migrant_rank != "—":
+                value = _num(migrant) if isinstance(migrant, (int, float)) else "—"
+                if migrant_rank != "—":
+                    value = f"{value} · {migrant_rank}"
+                _field(embed, _t(lang, "f_transfer"), value)
+            other = _other_rank_lines(ranks)
+            if other:
+                embed.add_field(name=_t(lang, "f_other_ranks"), value="\n".join(other[:5]), inline=False)
         troops = p.get("troops") or {}
         if troops:
             partes = []
@@ -2451,7 +2662,7 @@ class TkaOracle(commands.Cog):
     # -- /alianza --
 
     @app_commands.command(name="alianza", description="Tarjeta de una alianza: poder, miembros, líder y top 10.")
-    @app_commands.describe(estado="Número del estado, por ejemplo 2087", tag="Tag de la alianza, tal como se escribe (TKA, HTR...)")
+    @app_commands.describe(estado="Número del estado", tag="Tag de la alianza, tal como se escribe en el juego")
     @_always_reply
     async def alianza(self, interaction: discord.Interaction, estado: int, tag: str):
         await interaction.response.defer(thinking=True)
@@ -2486,7 +2697,7 @@ class TkaOracle(commands.Cog):
     # -- /estado --
 
     @app_commands.command(name="estado", description="Resumen de un estado: jugadores, alianzas, poder y tops.")
-    @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @app_commands.describe(kid="Número del estado")
     @_always_reply
     async def estado(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
@@ -2539,15 +2750,12 @@ class TkaOracle(commands.Cog):
                     if isinstance(result, tuple) and len(result) == 2 and result[0] == 200:
                         rows_by_key[key] = _rows_from(result[1])
             for titulo, key in wanted:
-                filas = rows_by_key.get(key) or []
-                if filas:
-                    lineas = [
-                        f"{i + 1}. **{f.get('abbr') or f.get('nick_name', '?')}** — {_power(f.get('score'))}"
-                        for i, f in enumerate(filas[:10])
-                        if isinstance(f, dict)
-                    ]
-                    if lineas:
-                        embed.add_field(name=titulo, value="\n".join(lineas), inline=False)
+                lineas = _rank_lines(rows_by_key.get(key) or [])
+                embed.add_field(
+                    name=titulo,
+                    value="\n".join(lineas) if lineas else _t(lang, "no_data").capitalize(),
+                    inline=False,
+                )
             await self._send(interaction, embed)
         except Exception as exc:  # nunca dejar un defer sin respuesta
             logger.exception("TKA Oracle: /estado %s falló: %s", kid, exc)
@@ -2560,10 +2768,11 @@ class TkaOracle(commands.Cog):
     # -- /prep (SvS) --
 
     @app_commands.command(name="prep", description="Puntos de preparación SvS de un estado (detalle = Frosty $4/mes).")
-    @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @app_commands.describe(kid="Número del estado")
     @_always_reply
     async def prep(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
         # Las dos llamadas son independientes, así que van EN PARALELO
         # (asyncio.gather) en vez de una tras otra: eso recorta la espera
         # casi a la mitad cuando la API tarda segundos por llamada.
@@ -2571,18 +2780,26 @@ class TkaOracle(commands.Cog):
             self._get(f"/states/{kid}/svs"),
             self._get(f"/states/{kid}/svs/scores"),
         )
-        if status == 403:
-            await self._send(interaction, _frosty_embed("Los puntos de preparación SvS por día"))
-            return
-        if status == 404:
-            await self._send(interaction, _error_embed(
-                "Sin SvS publicado todavía",
-                f"Whiteout Stats todavía no publica el SvS del estado {kid} "
-                "(o no hay temporada en curso). Inténtalo más cerca de la pelea.",
-            ))
-            return
+        # Con la llave gratis, /svs da 403 (los puntos son de Frosty):
+        # aun así se muestra la cuenta atrás, que no necesita Frosty.
+        # Lo mismo con cualquier otro error: la tarjeta sale con la
+        # cuenta atrás (fallback guardado, marcado) y una nota del
+        # error, en vez de solo el error. Nunca se inventan puntos.
         if status != 200 or not isinstance(data, dict):
-            await self._send(interaction, self._api_error(status, f"el SvS del estado {kid}"))
+            err_emb = self._api_error(status, f"el SvS del estado {kid}", lang)
+            if status == 404:
+                desc = _t(lang, "prep_no_svs_x")
+            else:
+                desc = err_emb.description if err_emb else ""
+            embed = _card(f"SvS — Estado {kid}", description=desc, lang=lang)
+            _prep_countdown_field(embed, lang)
+            if status == 403:
+                embed.add_field(
+                    name="📊 Puntos por día",
+                    value=_t(lang, "prep_frosty_note"),
+                    inline=False,
+                )
+            await self._send(interaction, embed)
             return
         svs = data.get("svs", data)
         embed = _card(f"SvS — Estado {kid}")
@@ -2592,27 +2809,11 @@ class TkaOracle(commands.Cog):
         # Cuenta atrás de la próxima batalla: rival y fecha de la API
         # cuando vienen; si no, el fallback guardado (S2162, 5 dic 2026,
         # temporada 47), marcado como tal en la tarjeta.
-        lang = self._lang(interaction)
-        opp, battle = _svs_battle_info(svs, data)
-        from_fallback = opp is None or battle is None
-        if opp is None:
-            opp = _SVS_FALLBACK_OPPONENT
-        if battle is None:
-            battle = _SVS_FALLBACK_BATTLE
-        lines = [
-            _t(lang, "prep_rival_line", kid=opp),
-            f"📅 {_format_battle_time(battle, lang)}",
-            _svs_countdown_text(battle, lang),
-        ]
-        if from_fallback:
-            lines.append(_t(lang, "prep_fallback_note"))
-        embed.add_field(name=_t(lang, "prep_battle_f"),
-                        value="\n".join(lines), inline=False)
+        _prep_countdown_field(embed, lang, svs, data)
         if scores_status == 403:
             embed.add_field(
                 name="📊 Puntos por día",
-                value="Detalle de puntos por día: necesita Frosty ($4/mes) en Whiteout Stats, "
-                      "así que no lo puedo mostrar. El rival y la temporada de arriba sí son gratis.",
+                value=_t(lang, "prep_frosty_note"),
                 inline=False,
             )
         elif scores_status == 200 and isinstance(scores, dict):
@@ -2675,8 +2876,8 @@ class TkaOracle(commands.Cog):
 
     # -- /leaderboard --
 
-    @app_commands.command(name="leaderboard", description="Top 10 de jugadores por poder de un estado (por defecto 2087).")
-    @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @app_commands.command(name="leaderboard", description="Top 10 de jugadores por poder de un estado (por defecto, el del bot).")
+    @app_commands.describe(kid="Número del estado")
     @_always_reply
     async def leaderboard(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
@@ -2688,23 +2889,21 @@ class TkaOracle(commands.Cog):
             return
         rows = _rows_from(data)
         embed = _card(f"Top 10 por poder — Estado {kid}")
-        if not rows:
-            embed.description = "No hay filas en el tablero por ahora."
-        else:
+        lineas = _rank_lines(rows)
+        if lineas:
             embed.add_field(
                 name="🏆 Jugadores",
-                value="\n".join(
-                    f"{i + 1}. **{r.get('nick_name', '?')}** — {_power(r.get('score'))}"
-                    for i, r in enumerate(rows[:10])
-                ),
+                value="\n".join(lineas),
                 inline=False,
             )
+        else:
+            embed.description = "No hay filas en el tablero por ahora."
         await self._send(interaction, embed)
 
     # -- /top --
 
-    @app_commands.command(name="top", description="Top 10 de alianzas por poder de un estado (por defecto 2087).")
-    @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @app_commands.command(name="top", description="Top 10 de alianzas por poder de un estado (por defecto, el del bot).")
+    @app_commands.describe(kid="Número del estado")
     @_always_reply
     async def top(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
@@ -2716,17 +2915,15 @@ class TkaOracle(commands.Cog):
             return
         rows = _rows_from(data)
         embed = _card(f"Top 10 alianzas por poder — Estado {kid}")
-        if not rows:
-            embed.description = "No hay filas en el tablero por ahora."
-        else:
+        lineas = _rank_lines(rows)
+        if lineas:
             embed.add_field(
                 name="🏆 Alianzas",
-                value="\n".join(
-                    f"{i + 1}. **[{r.get('abbr', '?')}] {r.get('name', '')}** — {_power(r.get('score'))}"
-                    for i, r in enumerate(rows[:10])
-                ),
+                value="\n".join(lineas),
                 inline=False,
             )
+        else:
+            embed.description = "No hay filas en el tablero por ahora."
         await self._send(interaction, embed)
 
     # -- /top-hornos --
@@ -2839,7 +3036,7 @@ class TkaOracle(commands.Cog):
     # -- /hive --
 
     @app_commands.command(name="hive", description="Colmena de una alianza: miembros con coordenadas y escudo (texto, no imagen).")
-    @app_commands.describe(estado="Número del estado, por ejemplo 2087", tag="Tag de la alianza, tal como se escribe")
+    @app_commands.describe(estado="Número del estado", tag="Tag de la alianza, tal como se escribe")
     @_always_reply
     async def hive(self, interaction: discord.Interaction, estado: int, tag: str):
         await interaction.response.defer(thinking=True)
@@ -2915,6 +3112,26 @@ class TkaOracle(commands.Cog):
                 return
             p = data.get("player", data) if isinstance(data.get("player"), dict) else data
             heroes = _parse_heroes(p)
+            if not heroes:
+                # Whiteout Stats puede no tener la alineación guardada:
+                # la copia que guarda solo trae `base` si el perfil
+                # completo de ese jugador nunca se escaneó (p. ej. FID
+                # 337309163: /jugador trae base pero ni ranks, ni tropas,
+                # ni chief_gear, ni héroes). Oracle sí la tenía porque
+                # guarda sus propios barridos y su "Refresh lineup" la
+                # re-escanea en vivo desde el juego. Whiteout Stats
+                # ofrece lo mismo con `wait`: retiene la llamada hasta
+                # que termina la búsqueda en vivo (hasta 60 s; 20 s para
+                # no chocar con el timeout de 30 s del cliente). Un solo
+                # reintento y solo cuando la primera llamada no trajo
+                # héroes. Si sigue sin haber nada, se dice que no hay
+                # datos: nunca se inventa una alineación.
+                status2, data2 = await self._get(
+                    f"/players/{fid}", {"include": "base,heroes", "wait": 20}
+                )
+                if status2 == 200 and isinstance(data2, dict):
+                    p = data2.get("player", data2) if isinstance(data2.get("player"), dict) else data2
+                    heroes = _parse_heroes(p)
             if not heroes:
                 await self._send(interaction, _error_embed(
                     _t(lang, "arena_no_data_t"),
