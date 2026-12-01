@@ -17,6 +17,8 @@ que Whiteout Stats repite una consulta gratis) y no pide el roster completo
 (members_base) por comando, porque eso cuesta 1 consulta diaria por miembro.
 """
 import asyncio
+import functools
+import inspect
 import logging
 import os
 import sqlite3
@@ -38,16 +40,418 @@ BASE_URL = "https://api.whiteoutstats.com/v1"
 DEFAULT_KID = 2087
 CACHE_TTL = 600  # 10 minutos, igual que el follow-up gratis de Whiteout Stats
 MIN_INTERVAL = 1.1  # ~55 consultas/min, por debajo del límite gratis (60/min)
+# La llamada no debe colgar el comando: 30 s en total es más que suficiente
+# para Whiteout Stats (sin llave responde en ~1 s; /jugador con llave, en
+# segundos) y un error a los 30 s es mejor que un "pensando..." infinito.
+HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10)
 BLUE = 0x006EFF
 ACCENT = 0x00C8FF
 DARK = 0x0A1830
 
+# --- Idiomas por usuario (como /mi-idioma de VoxBot) ------------------------
+# Cada usuario elige su idioma con /idioma (español, inglés o polaco).
+# Se guarda SOLO en memoria (dict user_id -> "es"/"en"/"pl"): se pierde
+# cuando el bot se reinicia, igual que /mi-idioma de VoxBot. El idioma
+# por defecto es español. _t() cae al español si falta una clave, así
+# que una traducción incompleta nunca deja una tarjeta vacía.
+LANGS = {"es": "español", "en": "English", "pl": "polski"}
+LANG_DISPLAY = {
+    "es": {"es": "español", "en": "inglés", "pl": "polaco"},
+    "en": {"es": "Spanish", "en": "English", "pl": "Polish"},
+    "pl": {"es": "hiszpański", "en": "angielski", "pl": "polski"},
+}
+I18N = {
+    "es": {
+        "footer_card": "TKA BOT • Datos de Whiteout Stats • Pueden tener hasta 1 h de retraso",
+        "footer_error": "TKA BOT • Datos de Whiteout Stats (whiteoutstats.com)",
+        "footer_alianza": "TKA BOT • Datos de Whiteout Stats • Roster en caché hasta 10 min",
+        "footer_namewatch": "TKA BOT • Historial del bot (Player Sync) • El nombre actual es de Whiteout Stats",
+        "footer_simular": "TKA BOT • ESTIMACIÓN, no es un resultado garantizado • Datos de Whiteout Stats • Oracle estima igual: con datos escaneados, no con el motor del juego",
+        "err_no_key_t": "Falta la llave de la API",
+        "err_no_key_x": "No hay una llave de Whiteout Stats configurada.\n\nPonla en **/settings → Player Sync → API Key** (es la misma llave que usa el sync diario), o como variable de entorno `WOS_STATS_KEY` en Render. Sin llave no puedo consultar jugadores, alianzas ni estados.",
+        "err_rate_t": "Límite de consultas alcanzado",
+        "err_rate_x": "Whiteout Stats me dijo que esperemos un poco (demasiadas consultas). Inténtalo de nuevo en un minuto. Los datos quedan en caché 10 minutos, así que la próxima consulta igual puede salir de ahí.",
+        "err_service_t": "Whiteout Stats no responde",
+        "err_service_x": "El servicio de datos está saturado o no disponible en este momento (error 503). Inténtalo de nuevo en un minuto.",
+        "err_frosty_t": "Eso necesita Frosty ($4 al mes)",
+        "err_frosty_x": "{what} es un dato de pago en Whiteout Stats (plan Frosty, $4 al mes). Con la llave gratis no me lo dan, así que no lo voy a inventar. Si algún día se contrata Frosty, este mismo comando lo mostrará solo.",
+        "err_generic_t": "No se pudo armar la tarjeta",
+        "err_generic_x": "Algo falló al leer los datos de Whiteout Stats. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "err_not_found_t": "No lo encontré",
+        "err_key_t": "La llave no fue aceptada",
+        "err_key_x": "Whiteout Stats rechazó la llave guardada en Player Sync. Revísala en **/settings → Player Sync → API Key** y vuelve a guardarla.",
+        "err_404_x": "No hay datos de {what} en Whiteout Stats. Revisa que el nombre, el FID, el estado o el tag de la alianza estén bien escritos. El tag de la alianza distingue mayúsculas y minúsculas.",
+        "err_202_t": "Jugador nuevo, todavía no hay datos",
+        "err_202_x": "Whiteout Stats todavía está buscando a ese jugador por primera vez. Inténtalo de nuevo en unos minutos.",
+        "err_api_t": "No se pudo consultar",
+        "err_api_x": "Whiteout Stats devolvió un error ({status}). Inténtalo de nuevo en un rato.",
+        "resolve_not_found": "No encontré a **{name}** en la base del bot (TKA, ZUO y tka). Whiteout Stats no tiene búsqueda por nombre, solo por FID. Pásame su FID (el número que sale debajo de su foto en el juego) y te lo busco directo.",
+        "resolve_several": "Hay varios jugadores con ese nombre en la base del bot. Usa el FID exacto:\n{lista}",
+        "dup_note": "Hay **{total} jugadores** llamados **{name}**; te muestro el de {label} (FID `{fid}`).",
+        "dup_other": "• El otro: {label} — para verlo usa `/jugador {fid}`.",
+        "shield_no_data": "Sin datos de escudo (no se ha escaneado esa ciudad)",
+        "shield_on": "🛡️ Con escudo hasta <t:{ts}:R>",
+        "shield_off": "🔓 Sin escudo (escudo vencido)",
+        "shield_until": "Escudo hasta: {end}",
+        "f_power": "⚡ Poder", "f_furnace": "🔥 Horno", "f_kills": "⚔️ Kills",
+        "f_vip": "👑 VIP", "f_alliance": "🏰 Alianza", "f_coords": "📍 Coordenadas",
+        "f_rank_power": "🏆 Rank poder (estado)", "f_rank_kills": "🏆 Rank kills (estado)",
+        "f_rank_furnace": "🏆 Rank horno (estado)", "f_troops": "🪖 Tropas",
+        "f_chief": "🛡️ Equipo de gobernador", "f_fid": "🆔 FID",
+        "f_dup": "⚠️ Nombre duplicado", "f_labyrinth": "🌀 Laberinto",
+        "f_players": "👥 Jugadores", "f_alliances": "🏰 Alianzas",
+        "f_total_power": "⚡ Poder total", "f_total_kills": "⚔️ Kills totales",
+        "f_avg_power": "📈 Poder promedio", "f_state_age": "🎂 Edad del estado",
+        "f_days": "{n} días", "f_top_alliances": "🔝 Top alianzas por poder",
+        "f_top_players": "🔝 Top jugadores por poder", "f_top10": "🔝 Top 10 por poder",
+        "f_leader": "👑 Líder", "f_members": "👥 Miembros",
+        "f_current_name": "📛 Nombre actual", "f_name_changes": "📜 Cambios de nombre ({n})",
+        "f_name_changes_list": "📜 Cambios registrados",
+        "f_no_name_changes": "No hay cambios de nombre registrados todavía para este jugador. El bot solo guarda los cambios desde que lo vigila (Player Sync): si cambió de nombre antes de entrar al registro, ese cambio no quedó guardado.",
+        "gear_unavailable": "No disponible en Whiteout Stats",
+        "hero_gear_unavailable": "Equipo no disponible en Whiteout Stats",
+        "arena_no_data_t": "Sin datos de arena",
+        "arena_no_data_x": "Whiteout Stats no tiene el equipo de arena de **{name}** (FID `{fid}`). Eso pasa cuando su alineación todavía no se ha escaneado, o cuando el jugador la tiene oculta. No invento héroes ni equipo: inténtalo de nuevo en un rato, o prueba con otro jugador.",
+        "arena_fail_t": "No se pudo armar la tarjeta de arena",
+        "arena_fail_x": "Whiteout Stats respondió algo que no supe leer para este jugador. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "estado_fail_t": "No se pudo armar la tarjeta del estado",
+        "estado_fail_x": "Whiteout Stats respondió algo que no supe leer para el estado {kid}. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "namewatch_fail_t": "No se pudo armar el historial de nombres",
+        "namewatch_fail_x": "No pude leer el historial de este jugador. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "sim_same_t": "Son el mismo jugador",
+        "sim_same_x": "Para simular necesito dos jugadores distintos.",
+        "sim_no_troops_t": "Faltan las tropas del rally",
+        "sim_no_troops_x": "En modo rally dime cuántas tropas manda cada uno (tropas1 y tropas2, por ejemplo 120000). Si no las pones, usa el modo jugador, que usa las tropas escaneadas si las hay.",
+        "sim_fail_t": "No se pudo armar la simulación",
+        "sim_fail_x": "Whiteout Stats respondió algo que no supe leer para uno de los dos jugadores. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "sim_mode_jugador": "Jugador contra jugador", "sim_mode_rally": "Rally contra rally",
+        "sim_mode_arena": "Arena contra arena", "sim_score_label": "puntaje",
+        "sim_title_prefix": "Simulador", "sim_weight": "peso",
+        "dup_p1": "(jugador 1)", "dup_p2": "(jugador 2)",
+        "sim_no_data": "Sin datos: {lista}", "sim_gear_line": "🛡️ Equipo: {gear}",
+        "sim_desc_mode": "Modo: {mode}",
+        "sim_desc_est": "Estimación: {winner} ganaría con **{prob}** de probabilidad estimada.",
+        "sim_desc_conf": "Confianza de la estimación: {conf} ({n} factores con datos de los dos lados).",
+        "state_label": "Estado", "lvl_abbr": "Nv.", "skills_label": "Skills",
+        "coords_unavailable": "Coordenadas no disponibles",
+        "no_data": "sin datos", "pieces_n": "{n} piezas",
+        "power_detail": "poder {power}", "furnace_detail": "horno FC{n}",
+        "lab_detail": "Laberinto {n}", "troops_detail": "{n} tropas",
+        "troops_detail_you": "{n} tropas (indicadas por ti)",
+        "conf_high": "alta", "conf_medium": "media", "conf_low": "baja",
+        "what_player": "el jugador `{fid}`",
+        "what_alliance": "la alianza [{tag}] del estado {kid}",
+        "what_state": "el estado {kid}",
+        "what_board_power": "el tablero de poder del estado {kid}",
+        "what_board_alliance": "el tablero de alianzas del estado {kid}",
+        "help_lang_line": "Tu idioma: **español** (cámbialo con /idioma). Solo tuyo: se guarda en memoria y se pierde al reiniciar el bot.",
+        "idioma_ok_t": "Idioma cambiado",
+        "idioma_ok_x": "De ahora en adelante tus tarjetas de TKA Oracle salen en **{lang_name}**. Solo para ti: se guarda en memoria y se pierde cuando el bot se reinicia.",
+        "idioma_bad_t": "Idioma no válido",
+        "idioma_bad_x": "Elige uno: español, inglés o polaco.",
+    },
+    "en": {
+        "footer_card": "TKA BOT • Whiteout Stats data • May be up to 1 h old",
+        "footer_error": "TKA BOT • Whiteout Stats data (whiteoutstats.com)",
+        "footer_alianza": "TKA BOT • Whiteout Stats data • Roster cached up to 10 min",
+        "footer_namewatch": "TKA BOT • Bot history (Player Sync) • Current name is from Whiteout Stats",
+        "footer_simular": "TKA BOT • ESTIMATE, not a guaranteed result • Whiteout Stats data • Oracle estimates the same way: from scanned data, not the game engine",
+        "err_no_key_t": "API key missing",
+        "err_no_key_x": "No Whiteout Stats API key is configured.\n\nSet it in **/settings → Player Sync → API Key** (the same key the daily sync uses), or as the `WOS_STATS_KEY` environment variable in Render. Without a key I cannot look up players, alliances or states.",
+        "err_rate_t": "Query limit reached",
+        "err_rate_x": "Whiteout Stats asked us to wait a bit (too many queries). Try again in a minute. Data stays cached for 10 minutes, so the next query may come from there.",
+        "err_service_t": "Whiteout Stats is not responding",
+        "err_service_x": "The data service is overloaded or unavailable right now (error 503). Try again in a minute.",
+        "err_frosty_t": "That needs Frosty ($4/month)",
+        "err_frosty_x": "{what} is paid data in Whiteout Stats (Frosty plan, $4/month). The free key does not give it to me, so I will not make it up. If Frosty is ever bought, this same command will show it on its own.",
+        "err_generic_t": "Could not build the card",
+        "err_generic_x": "Something failed while reading Whiteout Stats data. Try again in a minute; if it keeps happening, let us know.",
+        "err_not_found_t": "Not found",
+        "err_key_t": "The key was not accepted",
+        "err_key_x": "Whiteout Stats rejected the key saved in Player Sync. Check it in **/settings → Player Sync → API Key** and save it again.",
+        "err_404_x": "No data for {what} in Whiteout Stats. Check that the name, FID, state or alliance tag is spelled correctly. The alliance tag is case-sensitive.",
+        "err_202_t": "New player, no data yet",
+        "err_202_x": "Whiteout Stats is still looking up that player for the first time. Try again in a few minutes.",
+        "err_api_t": "Could not fetch",
+        "err_api_x": "Whiteout Stats returned an error ({status}). Try again in a while.",
+        "resolve_not_found": "I did not find **{name}** in the bot's database (TKA, ZUO and tka). Whiteout Stats has no name search, only FID. Give me their FID (the number under their photo in the game) and I will look them up directly.",
+        "resolve_several": "There are several players with that name in the bot's database. Use the exact FID:\n{lista}",
+        "dup_note": "There are **{total} players** called **{name}**; I am showing you the one from {label} (FID `{fid}`).",
+        "dup_other": "• The other one: {label} — to see it use `/jugador {fid}`.",
+        "shield_no_data": "No shield data (that city has not been scanned)",
+        "shield_on": "🛡️ Shielded until <t:{ts}:R>",
+        "shield_off": "🔓 No shield (shield expired)",
+        "shield_until": "Shield until: {end}",
+        "f_power": "⚡ Power", "f_furnace": "🔥 Furnace", "f_kills": "⚔️ Kills",
+        "f_vip": "👑 VIP", "f_alliance": "🏰 Alliance", "f_coords": "📍 Coordinates",
+        "f_rank_power": "🏆 Power rank (state)", "f_rank_kills": "🏆 Kills rank (state)",
+        "f_rank_furnace": "🏆 Furnace rank (state)", "f_troops": "🪖 Troops",
+        "f_chief": "🛡️ Governor gear", "f_fid": "🆔 FID",
+        "f_dup": "⚠️ Duplicate name", "f_labyrinth": "🌀 Labyrinth",
+        "f_players": "👥 Players", "f_alliances": "🏰 Alliances",
+        "f_total_power": "⚡ Total power", "f_total_kills": "⚔️ Total kills",
+        "f_avg_power": "📈 Average power", "f_state_age": "🎂 State age",
+        "f_days": "{n} days", "f_top_alliances": "🔝 Top alliances by power",
+        "f_top_players": "🔝 Top players by power", "f_top10": "🔝 Top 10 by power",
+        "f_leader": "👑 Leader", "f_members": "👥 Members",
+        "f_current_name": "📛 Current name", "f_name_changes": "📜 Name changes ({n})",
+        "f_name_changes_list": "📜 Recorded changes",
+        "f_no_name_changes": "No name changes recorded yet for this player. The bot only saves changes from when it started tracking them (Player Sync): if they changed their name before entering the records, that change was not saved.",
+        "gear_unavailable": "Not available in Whiteout Stats",
+        "hero_gear_unavailable": "Gear not available in Whiteout Stats",
+        "arena_no_data_t": "No arena data",
+        "arena_no_data_x": "Whiteout Stats has no arena lineup for **{name}** (FID `{fid}`). That happens when their lineup has not been scanned yet, or when the player keeps it hidden. I do not make up heroes or gear: try again in a while, or try another player.",
+        "arena_fail_t": "Could not build the arena card",
+        "arena_fail_x": "Whiteout Stats answered something I could not read for this player. Try again in a minute; if it keeps happening, let us know.",
+        "estado_fail_t": "Could not build the state card",
+        "estado_fail_x": "Whiteout Stats answered something I could not read for state {kid}. Try again in a minute; if it keeps happening, let us know.",
+        "namewatch_fail_t": "Could not build the name history",
+        "namewatch_fail_x": "I could not read this player's history. Try again in a minute; if it keeps happening, let us know.",
+        "sim_same_t": "They are the same player",
+        "sim_same_x": "To simulate I need two different players.",
+        "sim_no_troops_t": "Rally troops missing",
+        "sim_no_troops_x": "In rally mode tell me how many troops each side sends (tropas1 and tropas2, for example 120000). If you do not set them, use player mode, which uses the scanned troops if there are any.",
+        "sim_fail_t": "Could not build the simulation",
+        "sim_fail_x": "Whiteout Stats answered something I could not read for one of the two players. Try again in a minute; if it keeps happening, let us know.",
+        "sim_mode_jugador": "Player vs player", "sim_mode_rally": "Rally vs rally",
+        "sim_mode_arena": "Arena vs arena", "sim_score_label": "score",
+        "sim_title_prefix": "Simulator", "sim_weight": "weight",
+        "dup_p1": "(player 1)", "dup_p2": "(player 2)",
+        "sim_no_data": "No data: {lista}", "sim_gear_line": "🛡️ Gear: {gear}",
+        "sim_desc_mode": "Mode: {mode}",
+        "sim_desc_est": "Estimate: {winner} would win with an estimated probability of **{prob}**.",
+        "sim_desc_conf": "Estimate confidence: {conf} ({n} factors with data on both sides).",
+        "state_label": "State", "lvl_abbr": "Lv.", "skills_label": "Skills",
+        "coords_unavailable": "Coordinates not available",
+        "no_data": "no data", "pieces_n": "{n} pieces",
+        "power_detail": "power {power}", "furnace_detail": "furnace FC{n}",
+        "lab_detail": "Labyrinth {n}", "troops_detail": "{n} troops",
+        "troops_detail_you": "{n} troops (given by you)",
+        "conf_high": "high", "conf_medium": "medium", "conf_low": "low",
+        "what_player": "player `{fid}`",
+        "what_alliance": "alliance [{tag}] in state {kid}",
+        "what_state": "state {kid}",
+        "what_board_power": "the power leaderboard of state {kid}",
+        "what_board_alliance": "the alliance leaderboard of state {kid}",
+        "help_lang_line": "Your language: **English** (change it with /idioma). Just for you: it is kept in memory and is lost when the bot restarts.",
+        "idioma_ok_t": "Language changed",
+        "idioma_ok_x": "From now on your TKA Oracle cards will be in **{lang_name}**. Just for you: it is kept in memory and is lost when the bot restarts.",
+        "idioma_bad_t": "Invalid language",
+        "idioma_bad_x": "Choose one: Spanish, English or Polish.",
+    },
+    "pl": {
+        "footer_card": "TKA BOT • Dane Whiteout Stats • Mogą mieć do 1 h opóźnienia",
+        "footer_error": "TKA BOT • Dane Whiteout Stats (whiteoutstats.com)",
+        "footer_alianza": "TKA BOT • Dane Whiteout Stats • Skład w pamięci podręcznej do 10 min",
+        "footer_namewatch": "TKA BOT • Historia bota (Player Sync) • Obecna nazwa pochodzi z Whiteout Stats",
+        "footer_simular": "TKA BOT • SZACUNEK, a nie gwarantowany wynik • Dane Whiteout Stats • Oracle szacuje tak samo: na podstawie zeskanowanych danych, a nie silnika gry",
+        "err_no_key_t": "Brak klucza API",
+        "err_no_key_x": "Nie skonfigurowano klucza API Whiteout Stats.\n\nUstaw go w **/settings → Player Sync → API Key** (ten sam klucz, którego używa codzienna synchronizacja) lub jako zmienną środowiskową `WOS_STATS_KEY` w Render. Bez klucza nie mogę wyszukiwać graczy, sojuszy ani stanów.",
+        "err_rate_t": "Osiągnięto limit zapytań",
+        "err_rate_x": "Whiteout Stats poprosiło, żebyśmy chwilę poczekali (za dużo zapytań). Spróbuj ponownie za minutę. Dane zostają w pamięci podręcznej przez 10 minut, więc następne zapytanie może pochodzić stamtąd.",
+        "err_service_t": "Whiteout Stats nie odpowiada",
+        "err_service_x": "Usługa danych jest przeciążona lub niedostępna (błąd 503). Spróbuj ponownie za minutę.",
+        "err_frosty_t": "To wymaga Frosty (4 $ miesięcznie)",
+        "err_frosty_x": "{what} to płatne dane w Whiteout Stats (plan Frosty, 4 $ miesięcznie). Darmowy klucz mi ich nie daje, więc nie będę ich wymyślać. Jeśli Frosty zostanie kiedyś wykupione, ta sama komenda pokaże je sama.",
+        "err_generic_t": "Nie udało się utworzyć karty",
+        "err_generic_x": "Coś poszło nie tak podczas odczytu danych Whiteout Stats. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "err_not_found_t": "Nie znaleziono",
+        "err_key_t": "Klucz nie został zaakceptowany",
+        "err_key_x": "Whiteout Stats odrzuciło klucz zapisany w Player Sync. Sprawdź go w **/settings → Player Sync → API Key** i zapisz ponownie.",
+        "err_404_x": "Brak danych dla {what} w Whiteout Stats. Sprawdź, czy nazwa, FID, stan lub tag sojuszu są poprawnie napisane. Tag sojuszu rozróżnia wielkie i małe litery.",
+        "err_202_t": "Nowy gracz, brak danych",
+        "err_202_x": "Whiteout Stats dopiero szuka tego gracza po raz pierwszy. Spróbuj ponownie za kilka minut.",
+        "err_api_t": "Nie udało się pobrać",
+        "err_api_x": "Whiteout Stats zwróciło błąd ({status}). Spróbuj ponownie za chwilę.",
+        "resolve_not_found": "Nie znalazłem gracza **{name}** w bazie bota (TKA, ZUO i tka). Whiteout Stats nie ma wyszukiwania po nazwie, tylko po FID. Podaj mi jego FID (numer pod jego zdjęciem w grze), a wyszukam go bezpośrednio.",
+        "resolve_several": "W bazie bota jest kilku graczy o tym imieniu. Użyj dokładnego FID:\n{lista}",
+        "dup_note": "Jest **{total} graczy** o imieniu **{name}**; pokazuję tego z {label} (FID `{fid}`).",
+        "dup_other": "• Ten drugi: {label} — żeby go zobaczyć, użyj `/jugador {fid}`.",
+        "shield_no_data": "Brak danych o tarczy (to miasto nie zostało zeskanowane)",
+        "shield_on": "🛡️ Tarcza do <t:{ts}:R>",
+        "shield_off": "🔓 Brak tarczy (tarcza wygasła)",
+        "shield_until": "Tarcza do: {end}",
+        "f_power": "⚡ Moc", "f_furnace": "🔥 Piec", "f_kills": "⚔️ Zabójstwa",
+        "f_vip": "👑 VIP", "f_alliance": "🏰 Sojusz", "f_coords": "📍 Współrzędne",
+        "f_rank_power": "🏆 Ranking mocy (stan)", "f_rank_kills": "🏆 Ranking zabójstw (stan)",
+        "f_rank_furnace": "🏆 Ranking pieca (stan)", "f_troops": "🪖 Oddziały",
+        "f_chief": "🛡️ Ekwipunek gubernatora", "f_fid": "🆔 FID",
+        "f_dup": "⚠️ Zduplikowana nazwa", "f_labyrinth": "🌀 Labirynt",
+        "f_players": "👥 Gracze", "f_alliances": "🏰 Sojusze",
+        "f_total_power": "⚡ Całkowita moc", "f_total_kills": "⚔️ Całkowite zabójstwa",
+        "f_avg_power": "📈 Średnia moc", "f_state_age": "🎂 Wiek stanu",
+        "f_days": "{n} dni", "f_top_alliances": "🔝 Najlepsze sojusze według mocy",
+        "f_top_players": "🔝 Najlepsi gracze według mocy", "f_top10": "🔝 Top 10 według mocy",
+        "f_leader": "👑 Lider", "f_members": "👥 Członkowie",
+        "f_current_name": "📛 Obecna nazwa", "f_name_changes": "📜 Zmiany nazwy ({n})",
+        "f_name_changes_list": "📜 Zapisane zmiany",
+        "f_no_name_changes": "Nie zapisano jeszcze żadnych zmian nazwy tego gracza. Bot zapisuje zmiany tylko od momentu, gdy zaczął go obserwować (Player Sync): jeśli zmienił nazwę przed trafieniem do rejestru, ta zmiana nie została zapisana.",
+        "gear_unavailable": "Niedostępne w Whiteout Stats",
+        "hero_gear_unavailable": "Ekwipunek niedostępny w Whiteout Stats",
+        "arena_no_data_t": "Brak danych z areny",
+        "arena_no_data_x": "Whiteout Stats nie ma składu areny dla gracza **{name}** (FID `{fid}`). Dzieje się tak, gdy jego skład nie został jeszcze zeskanowany albo gdy gracz go ukrywa. Nie wymyślam bohaterów ani ekwipunku: spróbuj ponownie za chwilę albo spróbuj innego gracza.",
+        "arena_fail_t": "Nie udało się utworzyć karty areny",
+        "arena_fail_x": "Whiteout Stats odpowiedziało czymś, czego nie potrafiłem odczytać dla tego gracza. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "estado_fail_t": "Nie udało się utworzyć karty stanu",
+        "estado_fail_x": "Whiteout Stats odpowiedziało czymś, czego nie potrafiłem odczytać dla stanu {kid}. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "namewatch_fail_t": "Nie udało się utworzyć historii nazw",
+        "namewatch_fail_x": "Nie mogłem odczytać historii tego gracza. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "sim_same_t": "To ten sam gracz",
+        "sim_same_x": "Do symulacji potrzebuję dwóch różnych graczy.",
+        "sim_no_troops_t": "Brakuje oddziałów rajdu",
+        "sim_no_troops_x": "W trybie rajdu podaj, ile oddziałów wysyła każda strona (tropas1 i tropas2, na przykład 120000). Jeśli ich nie podasz, użyj trybu gracza, który używa zeskanowanych oddziałów, jeśli są.",
+        "sim_fail_t": "Nie udało się utworzyć symulacji",
+        "sim_fail_x": "Whiteout Stats odpowiedziało czymś, czego nie potrafiłem odczytać dla jednego z dwóch graczy. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "sim_mode_jugador": "Gracz kontra gracz", "sim_mode_rally": "Rajd kontra rajd",
+        "sim_mode_arena": "Arena kontra arena", "sim_score_label": "wynik",
+        "sim_title_prefix": "Symulator", "sim_weight": "waga",
+        "dup_p1": "(gracz 1)", "dup_p2": "(gracz 2)",
+        "sim_no_data": "Brak danych: {lista}", "sim_gear_line": "🛡️ Ekwipunek: {gear}",
+        "sim_desc_mode": "Tryb: {mode}",
+        "sim_desc_est": "Szacunek: {winner} wygrałby z szacowanym prawdopodobieństwem **{prob}**.",
+        "sim_desc_conf": "Pewność szacunku: {conf} ({n} czynników z danymi po obu stronach).",
+        "state_label": "Stan", "lvl_abbr": "Poz.", "skills_label": "Umiejętności",
+        "coords_unavailable": "Współrzędne niedostępne",
+        "no_data": "brak danych", "pieces_n": "{n} części",
+        "power_detail": "moc {power}", "furnace_detail": "piec FC{n}",
+        "lab_detail": "Labirynt {n}", "troops_detail": "{n} oddziałów",
+        "troops_detail_you": "{n} oddziałów (podanych przez Ciebie)",
+        "conf_high": "wysoka", "conf_medium": "średnia", "conf_low": "niska",
+        "what_player": "gracz `{fid}`",
+        "what_alliance": "sojusz [{tag}] w stanie {kid}",
+        "what_state": "stan {kid}",
+        "what_board_power": "ranking mocy stanu {kid}",
+        "what_board_alliance": "ranking sojuszy stanu {kid}",
+        "help_lang_line": "Twój język: **polski** (zmień go komendą /idioma). Tylko dla Ciebie: jest przechowywany w pamięci i znika po ponownym uruchomieniu bota.",
+        "idioma_ok_t": "Język zmieniony",
+        "idioma_ok_x": "Od teraz Twoje karty TKA Oracle będą w języku **{lang_name}**. Tylko dla Ciebie: jest przechowywany w pamięci i znika po ponownym uruchomieniu bota.",
+        "idioma_bad_t": "Nieprawidłowy język",
+        "idioma_bad_x": "Wybierz jeden: hiszpański, angielski lub polski.",
+    },
+}
+
+
+def _t(lang: str, key: str, **kw) -> str:
+    """Texto en el idioma del usuario; si falta la clave, español."""
+    table = I18N.get(lang) or I18N["es"]
+    text = table.get(key) or I18N["es"].get(key) or key
+    return text.format(**kw) if kw else text
+
+
+# Etiquetas de huecos de equipo por idioma (los nombres de los jugadores,
+# alianzas y héroes nunca se traducen: solo las etiquetas de la tarjeta).
+_TIER_NAME = {
+    "es": {"common": "Común", "uncommon": "Poco común", "rare": "Raro",
+           "epic": "Épico", "legendary": "Legendario", "mythic": "Mítico",
+           "exalted": "Exaltado", "legendaryc6": "Legendario C6"},
+    "en": {"common": "Common", "uncommon": "Uncommon", "rare": "Rare",
+           "epic": "Epic", "legendary": "Legendary", "mythic": "Mythic",
+           "exalted": "Exalted", "legendaryc6": "Legendary C6"},
+    "pl": {"common": "Zwykły", "uncommon": "Niezwykły", "rare": "Rzadki",
+           "epic": "Epicki", "legendary": "Legendarny", "mythic": "Mityczny",
+           "exalted": "Wywyższony", "legendaryc6": "Legendarny C6"},
+}
+_CHIEF_LABELS_I18N = {
+    "es": {"weapon": "Arma", "cap": "Casco", "coat": "Pechera",
+           "pants": "Pantalón", "ring": "Anillo", "watch": "Reloj"},
+    "en": {"weapon": "Weapon", "cap": "Cap", "coat": "Coat",
+           "pants": "Pants", "ring": "Ring", "watch": "Watch"},
+    "pl": {"weapon": "Broń", "cap": "Czapka", "coat": "Płaszcz",
+           "pants": "Spodnie", "ring": "Pierścień", "watch": "Zegarek"},
+}
+_GEAR_LABELS_I18N = {
+    "es": {"weapon": "Arma", "helmet": "Casco", "gloves": "Guantes",
+           "chest": "Pecho", "boots": "Botas"},
+    "en": {"weapon": "Weapon", "helmet": "Helmet", "gloves": "Gloves",
+           "chest": "Chest", "boots": "Boots"},
+    "pl": {"weapon": "Broń", "helmet": "Hełm", "gloves": "Rękawice",
+           "chest": "Pancerz", "boots": "Buty"},
+}
+_FACTOR_LABEL_I18N = {
+    "es": {"power": "⚡ Poder", "furnace": "🔥 Horno", "heroes": "🦸 Héroes",
+           "chief_gear": "🛡️ Equipo de gobernador", "troops": "🪖 Tropas",
+           "labyrinth": "🌀 Laberinto"},
+    "en": {"power": "⚡ Power", "furnace": "🔥 Furnace", "heroes": "🦸 Heroes",
+           "chief_gear": "🛡️ Governor gear", "troops": "🪖 Troops",
+           "labyrinth": "🌀 Labyrinth"},
+    "pl": {"power": "⚡ Moc", "furnace": "🔥 Piec", "heroes": "🦸 Bohaterowie",
+           "chief_gear": "🛡️ Ekwipunek gubernatora", "troops": "🪖 Oddziały",
+           "labyrinth": "🌀 Labirynt"},
+}
+
+# Texto de ayuda de /tka-oracle por idioma. Los nombres de los comandos
+# y sus parámetros no se traducen: solo la explicación. La opción de
+# /idioma se muestra en su propio idioma (español, English, polski).
+HELP_BODY = {
+    "es": (
+        "Comandos estilo Oracle, con datos públicos de Whiteout Stats. "
+        "Todo sale como tarjeta azul hielo de **TKA BOT**.\n\n"
+        "• **/jugador** `Zakponeck` — tarjeta de un jugador, con su equipo de gobernador\n"
+        "• **/arena** `Bagtur` — Arena Lineup: sus 5 héroes y el equipo de cada uno\n"
+        "• **/simular** `Zakponeck` `Bagtur` — simulador de batalla (ESTIMACIÓN, no garantizada)\n"
+        "• **/namewatch** `Zakponeck` — historial de cambios de nombre del jugador\n"
+        "• **/alianza** `2087` `TKA` — tarjeta de una alianza y su top 10\n"
+        "• **/estado** `2087` — resumen del estado y sus tops\n"
+        "• **/prep** `2087` — SvS (el detalle por día necesita Frosty $4/mes)\n"
+        "• **/find** `Zakponeck` — coordenadas y escudo de un jugador\n"
+        "• **/leaderboard** `2087` — top 10 de jugadores por poder\n"
+        "• **/top** `2087` — top 10 de alianzas por poder\n"
+        "• **/pulse** — resumen del estado 2087 y de la base del bot\n"
+        "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
+        "• **/hive** `2087` `TKA` — colmena en texto, con coordenadas y escudo\n"
+        "• **/idioma** `polski` — tu idioma para las tarjetas: español, inglés o polaco\n\n"
+        "Los datos pueden tener hasta 1 hora de retraso y quedan en caché "
+        "10 minutos. La llave es la misma de Player Sync (/settings → API Key)."
+    ),
+    "en": (
+        "Oracle-style commands, with public Whiteout Stats data. "
+        "Everything comes out as a blue-ice **TKA BOT** card.\n\n"
+        "• **/jugador** `Zakponeck` — a player's card, with their governor gear\n"
+        "• **/arena** `Bagtur` — Arena Lineup: their 5 heroes and each hero's gear\n"
+        "• **/simular** `Zakponeck` `Bagtur` — battle simulator (ESTIMATE, not guaranteed)\n"
+        "• **/namewatch** `Zakponeck` — a player's name-change history\n"
+        "• **/alianza** `2087` `TKA` — an alliance card and its top 10\n"
+        "• **/estado** `2087` — state summary and its leaderboards\n"
+        "• **/prep** `2087` — SvS (daily detail needs Frosty $4/month)\n"
+        "• **/find** `Zakponeck` — a player's coordinates and shield\n"
+        "• **/leaderboard** `2087` — top 10 players by power\n"
+        "• **/top** `2087` — top 10 alliances by power\n"
+        "• **/pulse** — summary of state 2087 and the bot's database\n"
+        "• **/transfers** — what we actually know about transfers (no invented dates)\n"
+        "• **/hive** `2087` `TKA` — hive as text, with coordinates and shield\n"
+        "• **/idioma** `polski` — your language for the cards: Spanish, English or Polish\n\n"
+        "Data may be up to 1 hour old and stays cached for 10 minutes. "
+        "The key is the same one as Player Sync (/settings → API Key)."
+    ),
+    "pl": (
+        "Komendy w stylu Oracle, z publicznymi danymi Whiteout Stats. "
+        "Wszystko wychodzi jako niebiesko-lodowa karta **TKA BOT**.\n\n"
+        "• **/jugador** `Zakponeck` — karta gracza, z jego ekwipunkiem gubernatora\n"
+        "• **/arena** `Bagtur` — Skład Areny: jego 5 bohaterów i ekwipunek każdego z nich\n"
+        "• **/simular** `Zakponeck` `Bagtur` — symulator bitwy (SZACUNEK, bez gwarancji)\n"
+        "• **/namewatch** `Zakponeck` — historia zmian nazwy gracza\n"
+        "• **/alianza** `2087` `TKA` — karta sojuszu i jego top 10\n"
+        "• **/estado** `2087` — podsumowanie stanu i jego rankingi\n"
+        "• **/prep** `2087` — SvS (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
+        "• **/find** `Zakponeck` — współrzędne i tarcza gracza\n"
+        "• **/leaderboard** `2087` — top 10 graczy według mocy\n"
+        "• **/top** `2087` — top 10 sojuszy według mocy\n"
+        "• **/pulse** — podsumowanie stanu 2087 i bazy bota\n"
+        "• **/transfers** — to, co naprawdę wiemy o transferach (bez wymyślonych dat)\n"
+        "• **/hive** `2087` `TKA` — rój jako tekst, ze współrzędnymi i tarczą\n"
+        "• **/idioma** `polski` — Twój język kart: hiszpański, angielski lub polski\n\n"
+        "Dane mogą mieć do 1 godziny opóźnienia i zostają w pamięci "
+        "podręcznej przez 10 minut. Klucz jest ten sam co w Player Sync "
+        "(/settings → API Key)."
+    ),
+}
+
 # --- Textos de error, todos en español ---------------------------------------
 
 
-def _error_embed(title: str, text: str) -> discord.Embed:
+def _error_embed(title: str, text: str, lang: str = "es") -> discord.Embed:
     embed = discord.Embed(title=f"TKA BOT — {title}", description=text, color=BLUE)
-    embed.set_footer(text="TKA BOT • Datos de Whiteout Stats (whiteoutstats.com)")
+    embed.set_footer(text=_t(lang, "footer_error"))
     return embed
 
 
@@ -71,12 +475,11 @@ ERR_SERVICE = _error_embed(
 )
 
 
-def _frosty_embed(what: str) -> discord.Embed:
+def _frosty_embed(what: str, lang: str = "es") -> discord.Embed:
     return _error_embed(
-        "Eso necesita Frosty ($4 al mes)",
-        f"{what} es un dato de pago en Whiteout Stats (plan Frosty, $4 al mes). "
-        "Con la llave gratis no me lo dan, así que no lo voy a inventar. "
-        "Si algún día se contrata Frosty, este mismo comando lo mostrará solo.",
+        _t(lang, "err_frosty_t"),
+        _t(lang, "err_frosty_x", what=what),
+        lang,
     )
 
 
@@ -109,35 +512,647 @@ def _furnace(raw) -> str:
         return str(raw) if raw is not None else "—"
 
 
-def _shield_text(player: dict) -> str:
+def _shield_text(player: dict, lang: str = "es") -> str:
     end = player.get("shield_endtime")
     if not end:
-        return "Sin datos de escudo (no se ha escaneado esa ciudad)"
+        return _t(lang, "shield_no_data")
     try:
         dt = datetime.fromisoformat(str(end).replace("Z", "+00:00"))
         now = datetime.now(timezone.utc)
         if dt > now:
-            return f"🛡️ Con escudo hasta <t:{int(dt.timestamp())}:R>"
-        return "🔓 Sin escudo (escudo vencido)"
+            return _t(lang, "shield_on", ts=int(dt.timestamp()))
+        return _t(lang, "shield_off")
     except (ValueError, OSError):
-        return f"Escudo hasta: {end}"
+        return _t(lang, "shield_until", end=end)
 
 
-def _coords(player: dict) -> str:
+def _coords(player: dict, lang: str = "es") -> str:
     x, y = player.get("x"), player.get("y")
     if x is None or y is None:
-        return "Coordenadas no disponibles"
+        return _t(lang, "coords_unavailable")
     return f"({x}, {y})"
 
 
-def _card(title: str, description: str = "") -> discord.Embed:
+def _card(title: str, description: str = "", lang: str = "es") -> discord.Embed:
     embed = discord.Embed(title=f"🔵 {title}", description=description, color=BLUE)
-    embed.set_footer(text="TKA BOT • Datos de Whiteout Stats • Pueden tener hasta 1 h de retraso")
+    embed.set_footer(text=_t(lang, "footer_card"))
     return embed
 
 
 def _field(embed: discord.Embed, name: str, value, inline: bool = True) -> None:
     embed.add_field(name=name, value=str(value) if value not in (None, "") else "—", inline=inline)
+
+
+def _as_list(value) -> list:
+    """Cualquier cosa parecida a una lista de filas -> lista de dicts."""
+    if isinstance(value, list):
+        return [v for v in value if isinstance(v, dict)]
+    if isinstance(value, dict):
+        for key in ("entries", "rows", "ranks", "board", "data", "items"):
+            if isinstance(value.get(key), list):
+                return [v for v in value[key] if isinstance(v, dict)]
+        return []
+    return []
+
+
+def _board_rows(boards, key: str) -> list:
+    """Filas de un tablero (`alliance_power`, `personal_power`, ...) en
+    cualquier forma que Whiteout Stats pueda devolverlo. La documentación
+    de https://api.whiteoutstats.com/ NO especifica la forma JSON de
+    `boards` en GET /v1/states/{kid}?include=boards: puede ser un dict
+    por slug, una lista de {type/key, entries/rows}, o un dict con
+    `entries` dentro. El código anterior hacía `boards.get(key)` y se
+    rompía con AttributeError si `boards` era una lista — después de
+    `defer()`, sin try/except, eso dejaba al bot en "pensando..." para
+    siempre. Aquí nunca se levanta una excepción por la forma."""
+    if isinstance(boards, dict):
+        return _as_list(boards.get(key))
+    if isinstance(boards, list):
+        for board in boards:
+            if not isinstance(board, dict):
+                continue
+            slug = board.get("type") or board.get("key") or board.get("board") or board.get("name")
+            if slug == key:
+                return _as_list(
+                    board.get("entries") or board.get("rows") or board.get("ranks")
+                    or board.get("data") or board
+                )
+        return []
+    return []
+
+
+def _rows_from(data) -> list:
+    """Filas de GET /v1/states/{kid}/ranks en cualquier forma plausible:
+    lista directa, {"ranks": [...]}, {"entries": [...]}, {"board": [...]}."""
+    if isinstance(data, list):
+        return _as_list(data)
+    if isinstance(data, dict):
+        for key in ("ranks", "entries", "board", "rows", "data"):
+            if isinstance(data.get(key), list):
+                return _as_list(data[key])
+        for value in data.values():
+            if isinstance(value, list):
+                return _as_list(value)
+    return []
+
+
+def _int0(value) -> int:
+    """Entero o 0 si el valor no es un número (para ordenar sin romper
+    el comando si la API manda un poder como texto raro)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _ci_get(mapping: dict, *keys):
+    """Primer valor no nulo buscando las claves sin distinguir
+    mayúsculas/minúsculas (la forma exacta de los campos de héroes no
+    está documentada en https://api.whiteoutstats.com/)."""
+    if not isinstance(mapping, dict):
+        return None
+    lowered = {str(k).lower(): v for k, v in mapping.items()}
+    for key in keys:
+        value = lowered.get(str(key).lower())
+        if value is not None:
+            return value
+    return None
+
+
+# --- Héroes / equipo de arena (forma tolerante, nunca se inventa nada) --------
+
+GEAR_SLOTS = ("weapon", "helmet", "gloves", "chest", "boots")
+GEAR_LABELS = {
+    "weapon": "Arma",
+    "helmet": "Casco",
+    "gloves": "Guantes",
+    "chest": "Pecho",
+    "boots": "Botas",
+}
+# Palabras que delatan el hueco de equipo cuando viene en lista con
+# nombres de pieza en vez de huecos ("Sword of...", "Helmet", ...).
+GEAR_KEYWORDS = {
+    "weapon": ("weapon", "sword", "dagger", "bow", "staff", "gun", "blade", "arma"),
+    "helmet": ("helmet", "helm", "casco", "hat", "crown"),
+    "gloves": ("glove", "gauntlet", "guante"),
+    "chest": ("chest", "armor", "armour", "pecho", "plate", "coat"),
+    "boots": ("boot", "bota", "shoe", "greave"),
+}
+
+
+def _gear_level(item) -> str | None:
+    """Nivel de una pieza de equipo: un número, o un dict con level/lv."""
+    if isinstance(item, (int, float)):
+        return str(int(item))
+    if isinstance(item, str) and item.strip().isdigit():
+        return item.strip()
+    if isinstance(item, dict):
+        level = _ci_get(item, "level", "lv", "lvl", "gear_level", "tier_level")
+        if level is not None:
+            return str(level)
+    return None
+
+
+def _gear_slot_for(item: dict) -> str | None:
+    """A qué hueco pertenece una pieza que viene en lista."""
+    text = " ".join(
+        str(_ci_get(item, "slot", "type", "name", "key", "piece") or "")
+        for _ in [0]
+    ).lower()
+    for slot, words in GEAR_KEYWORDS.items():
+        if any(word in text for word in words):
+            return slot
+    return None
+
+
+def _parse_hero_gear(hero: dict) -> dict:
+    """Hueco -> nivel de equipo, en cualquier forma que venga:
+    dict por hueco, lista de piezas, o nada (entonces {})."""
+    gear = {}
+    raw = _ci_get(hero, "gear", "equipment", "hero_gear", "items", "loadout")
+    if isinstance(raw, dict):
+        for slot in GEAR_SLOTS:
+            level = _gear_level(_ci_get(raw, slot)) or _gear_level(raw.get(slot))
+            if level is not None:
+                gear[slot] = level
+        # Claves con nombres de pieza en vez de huecos.
+        for key, item in raw.items():
+            slot = _gear_slot_for({"slot": key, "name": key})
+            if slot and slot not in gear:
+                level = _gear_level(item)
+                if level is not None:
+                    gear[slot] = level
+    elif isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            slot = _gear_slot_for(item)
+            if slot and slot not in gear:
+                level = _gear_level(item)
+                if level is not None:
+                    gear[slot] = level
+    return gear
+
+
+def _parse_skills(hero: dict) -> str | None:
+    """Skills como "5-5-5" en cualquier forma: lista, dict o texto."""
+    raw = _ci_get(hero, "skills", "skill_levels", "skill_level", "skill")
+    if isinstance(raw, (list, tuple)):
+        nums = [str(int(v)) for v in raw if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().isdigit())]
+        return "-".join(nums) if nums else None
+    if isinstance(raw, dict):
+        nums = [str(int(v)) for v in raw.values() if isinstance(v, (int, float))]
+        return "-".join(nums) if nums else None
+    if isinstance(raw, str) and any(ch.isdigit() for ch in raw):
+        return raw.strip()
+    return None
+
+
+def _parse_hero(entry) -> dict | None:
+    """Un héroe normalizado: {name, level, stars, skills, gear}.
+    La entrada puede venir anidada bajo "hero" o ser el héroe directo."""
+    if isinstance(entry, dict) and isinstance(entry.get("hero"), dict):
+        entry = entry["hero"]
+    if not isinstance(entry, dict):
+        return None
+    name = _ci_get(entry, "name", "hero_name", "nick_name", "title")
+    if name is None:
+        name = str(_ci_get(entry, "id", "hero_id", "key") or "?")
+    level = _ci_get(entry, "level", "lv", "lvl", "hero_level")
+    stars = _ci_get(entry, "stars", "star", "star_level", "rarity")
+    return {
+        "name": str(name),
+        "level": str(level) if level is not None else "—",
+        "stars": str(stars) if stars is not None else "—",
+        "skills": _parse_skills(entry) or "—",
+        "gear": _parse_hero_gear(entry),
+    }
+
+
+def _parse_heroes(player: dict) -> list:
+    """Equipo de arena de un jugador en cualquier forma plausible:
+    lista directa, {"heroes": [...]}, {"arena": [...]}, {"team": [...]},
+    {"defence": [...]}, o un dict con la alineación dentro. Los héroes
+    sin nombre ni nivel no cuentan; si no hay ninguno, la lista queda
+    vacía y el comando lo dice en español en vez de inventar héroes."""
+    if not isinstance(player, dict):
+        return []
+    raw = _ci_get(player, "heroes", "arena", "team", "lineup", "defence", "defense")
+    if raw is None:
+        raw = player.get("heroes")
+    if isinstance(raw, dict):
+        for key in ("arena", "defence", "defense", "team", "lineup", "list", "heroes"):
+            if isinstance(raw.get(key), list):
+                raw = raw[key]
+                break
+    if not isinstance(raw, list):
+        return []
+    heroes = []
+    for entry in raw:
+        hero = _parse_hero(entry)
+        if hero and (hero["name"] != "?" or hero["level"] != "—"):
+            heroes.append(hero)
+    return heroes
+
+
+def _labyrinth_score(player: dict, data: dict) -> int | None:
+    """Puntaje de Laberinto: puede venir como campo del jugador, como
+    rank en `ranks`, o como entrada de `leaderboards`. Si no está en
+    ningún lado, None (no se inventa)."""
+    if not isinstance(player, dict):
+        return None
+    for value in (_ci_get(player, "labyrinth", "labyrinth_score"),
+                  _ci_get(player.get("ranks") or {}, "labyrinth")):
+        if isinstance(value, (int, float)):
+            return int(value)
+    boards = player.get("leaderboards") or data.get("leaderboards") or []
+    for row in _as_list(boards):
+        key = str(_ci_get(row, "type", "key", "board", "name") or "").lower()
+        if "labyrinth" in key:
+            score = _ci_get(row, "score", "value", "total")
+            if isinstance(score, (int, float)):
+                return int(score)
+    return None
+
+
+
+# --- Simulador de batalla (ESTIMADOR, no predicción exacta) ------------------
+# Whiteout Survival NO publica un motor ni una fórmula de batalla: el
+# resultado real depende de cosas que Whiteout Stats no ve (composición
+# exacta de la marcha, orden de los héroes, buffs de alianza, terreno,
+# RNG). El /simulate de Oracle es igual: una estimación a partir de los
+# datos escaneados, no un resultado garantizado. Por eso aquí:
+#   1. La fórmula es transparente: cada factor y su peso se muestran.
+#   2. Nada se inventa: un factor sin datos se excluye y baja la
+#      confianza (baja/media/alta según cuántos factores había).
+#   3. La probabilidad sale de la diferencia de puntaje con una
+#      logística y se limita a 5%-95%: nunca se promete 100% ni 0%.
+
+import math
+
+_TIER_RANK = {"common": 1, "uncommon": 2, "rare": 3, "epic": 4,
+              "legendary": 5, "mythic": 6, "exalted": 7,
+              "legendaryc6": 6}
+
+
+def _digits_int(value):
+    """Primer número entero que aparezca en un valor ("FC10" -> 10)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        digits = "".join(ch for ch in value if ch.isdigit())
+        return int(digits) if digits else None
+    return None
+
+
+def _clip01(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def _hero_score(heroes: list, lang: str = "es") -> tuple[float | None, str]:
+    """Puntaje 0-1 de la alineación: nivel (40%), estrellas (30%),
+    skills (20%), equipo de héroe (10%). Devuelve (puntaje, detalle)."""
+    if not heroes:
+        return None, _t(lang, "no_data")
+    scores, parts = [], []
+    for hero in heroes[:5]:
+        level = _digits_int(hero.get("level"))
+        stars = _digits_int(hero.get("stars"))
+        skills = _parse_skills(hero) or "—"
+        nums = [int(x) for x in str(skills).split("-") if x.strip().isdigit()]
+        gear = hero.get("gear") or {}
+        gear_levels = [_digits_int(v) for v in gear.values()]
+        gear_levels = [v for v in gear_levels if v is not None]
+        level_s = _clip01((level or 0) / 80)
+        star_s = _clip01((stars or 0) / 30) if (stars or 0) > 5 else _clip01((stars or 0) / 5)
+        skill_s = _clip01(sum(nums) / 15) if nums else 0.0
+        gear_s = _clip01((sum(gear_levels) / len(gear_levels)) / 20) if gear_levels else 0.0
+        scores.append(0.4 * level_s + 0.3 * star_s + 0.2 * skill_s + 0.1 * gear_s)
+        parts.append(f"{hero['name']} {_t(lang, 'lvl_abbr')}{level or '—'}")
+    return sum(scores) / len(scores), ", ".join(parts)
+
+
+def _chief_gear_score(player: dict, lang: str = "es") -> tuple[float | None, str]:
+    """Puntaje 0-1 del equipo de gobernador (chief_gear): por pieza,
+    nivel (si hay) y tier (Común..Exaltado). Forma tolerante."""
+    raw = _ci_get(player, "chief_gear", "chiefgear", "governor_gear",
+                  "governor_equipment", "chiefgear_set")
+    pieces = []
+    if isinstance(raw, dict):
+        for item in raw.values():
+            pieces.append(item)
+    elif isinstance(raw, list):
+        pieces = raw
+    if not pieces:
+        return None, _t(lang, "no_data")
+    scores = []
+    for item in pieces:
+        if isinstance(item, (int, float)):
+            scores.append(_clip01(item / 20))
+            continue
+        if not isinstance(item, dict):
+            continue
+        level = _digits_int(_ci_get(item, "level", "lv", "lvl", "tier_level"))
+        tier = str(_ci_get(item, "tier", "rarity", "quality") or "").lower()
+        tier = tier.replace(" ", "").replace("_", "").replace("-", "")
+        level_s = _clip01(level / 20) if level is not None else None
+        tier_s = _clip01(_TIER_RANK.get(tier, 0) / 7) if tier in _TIER_RANK else None
+        vals = [v for v in (level_s, tier_s) if v is not None]
+        if vals:
+            scores.append(sum(vals) / len(vals))
+    if not scores:
+        return None, _t(lang, "no_data")
+    return sum(scores) / len(scores), _t(lang, "pieces_n", n=len(scores))
+
+
+# --- Equipo de gobernador para mostrar en la tarjeta --------------------------
+# El equipo de gobernador (chief_gear) tiene 6 piezas reales, según la
+# "Guía de equipos" del juego: Arma, Casco, Pechera, Pantalón, Anillo y
+# Reloj. Sus nombres de hueco no están documentados en la API, así que se
+# detectan por palabras clave (inglés/español) y se muestra lo que venga:
+# tier, nivel (T1-T6) y estrellas. Si una pieza no trae un dato, ese dato
+# no se inventa: la pieza sale solo con lo que sí trae. El orden es el
+# canónico del juego (arma, casco, pechera, pantalón, anillo, reloj) y
+# cualquier hueco desconocido sale al final, con su nombre tal cual venga.
+# OJO: no confundir con el equipo de héroes (/arena), que sí usa
+# Guantes y Botas — esas piezas NO existen en el equipo de gobernador.
+_CHIEF_SLOTS = ("weapon", "cap", "coat", "pants", "ring", "watch")
+_CHIEF_LABELS = {
+    "weapon": "Arma", "cap": "Casco", "coat": "Pechera",
+    "pants": "Pantalón", "ring": "Anillo", "watch": "Reloj",
+}
+_CHIEF_KEYWORDS = {
+    "weapon": ("weapon", "sword", "dagger", "bow", "staff", "gun", "blade",
+               "arma", "scepter", "sceptre", "mace", "hammer"),
+    "cap": ("cap", "helmet", "helm", "casco", "hat", "crown", "ushanka"),
+    "coat": ("coat", "chest", "armor", "armour", "pecho", "plate", "torso",
+             "pechera", "jacket"),
+    "pants": ("pants", "trousers", "pantalón", "pantalon", "legs",
+              "legging", "trouser"),
+    "ring": ("ring", "anillo", "band"),
+    "watch": ("watch", "reloj", "pocket", "timepiece", "compass"),
+}
+_TIER_ES = {
+    "common": "Común", "uncommon": "Poco común", "rare": "Raro",
+    "epic": "Épico", "legendary": "Legendario", "mythic": "Mítico",
+    "exalted": "Exaltado", "legendaryc6": "Legendario C6",
+}
+
+
+def _chief_slot_for(text: str) -> str | None:
+    """Hueco de equipo de gobernador que delata un nombre/clave."""
+    lowered = (text or "").lower()
+    for slot, words in _CHIEF_KEYWORDS.items():
+        if any(word in lowered for word in words):
+            return slot
+    return None
+
+
+def _chief_piece(item, fallback_label: str | None = None) -> dict | None:
+    """Una pieza normalizada: {label, tier, tier_level, stars}.
+    `tier` guarda la clave en inglés en minúsculas ("legendary") y se
+    traduce al mostrarla (_chief_gear_text); `tier_level` el número T
+    (6 = T6), `stars` el número de estrellas (3 = 3★)."""
+    if isinstance(item, (int, float)):
+        return {"label": fallback_label, "tier": None,
+                "tier_level": int(item), "stars": None}
+    if isinstance(item, str):
+        if item.strip().isdigit():
+            return {"label": fallback_label, "tier": None,
+                    "tier_level": int(item.strip()), "stars": None}
+        return {"label": fallback_label or item, "tier": None,
+                "tier_level": None, "stars": None}
+    if not isinstance(item, dict):
+        return None
+    tier_raw = _ci_get(item, "tier", "rarity", "quality")
+    tier = None
+    tier_level = None
+    if isinstance(tier_raw, str):
+        # "LegendaryC6" / "legendary_c6" / "Legendary C6" -> "legendaryc6"
+        tier = tier_raw.lower().replace(" ", "").replace("_", "").replace("-", "")
+        tier_level = _digits_int(_ci_get(item, "tier_level", "tierlevel"))
+    elif isinstance(tier_raw, (int, float)):
+        tier_level = int(tier_raw)
+    if tier_level is None:
+        tier_level = _digits_int(_ci_get(item, "tier_level", "tierlevel", "t"))
+    level = _digits_int(_ci_get(item, "level", "lv", "lvl"))
+    if tier_level is None and level is not None:
+        # En chief gear el "level" suele ser el tier (T1-T6), no un nivel
+        # de pieza: si no hay otro número, se muestra como T.
+        tier_level = level
+    stars = _digits_int(_ci_get(item, "stars", "star", "star_level"))
+    label = fallback_label
+    if label is None:
+        label = _ci_get(item, "name", "piece", "slot", "type", "key")
+        label = str(label) if label is not None else None
+    return {"label": label, "tier": tier,
+            "tier_level": tier_level, "stars": stars}
+
+
+def _parse_chief_gear(player: dict) -> list:
+    """Piezas de equipo de gobernador en cualquier forma plausible:
+    dict por hueco/pieza, lista de piezas, o nada (entonces [])."""
+    if not isinstance(player, dict):
+        return []
+    raw = _ci_get(player, "chief_gear", "chiefgear", "governor_gear",
+                  "governor_equipment", "chiefgear_set")
+    found: dict[str, dict] = {}
+    extra: list[dict] = []
+
+    def add(slot: str | None, piece: dict | None):
+        if not piece:
+            return
+        if slot and slot not in found:
+            found[slot] = piece
+        elif slot is None:
+            extra.append(piece)
+
+    if isinstance(raw, dict):
+        for key, item in raw.items():
+            slot = _chief_slot_for(str(key))
+            label = _CHIEF_LABELS.get(slot) if slot else str(key)
+            add(slot, _chief_piece(item, label))
+    elif isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                add(None, _chief_piece(item))
+                continue
+            slot = _chief_slot_for(str(
+                _ci_get(item, "slot", "type", "name", "key", "piece") or ""))
+            label = _CHIEF_LABELS.get(slot) if slot else None
+            add(slot, _chief_piece(item, label))
+    pieces = [found[slot] for slot in _CHIEF_SLOTS if slot in found]
+    pieces.extend(extra)
+    # Solo cuentan las piezas que traen algo: un hueco vacío no es una pieza.
+    return [p for p in pieces
+            if p.get("label") or p.get("tier") or p.get("tier_level") is not None
+            or p.get("stars") is not None]
+
+
+def _chief_gear_text(player: dict, lang: str = "es") -> str | None:
+    """Texto para la tarjeta, p. ej. "Casco Legendario T6 3★ • Pechera
+    Legendario T6 3★ …". None si no hay equipo escaneado. Las etiquetas
+    de hueco y los nombres de tier se traducen; los nombres de pieza
+    que vengan de la API tal cual se dejan como vienen."""
+    pieces = _parse_chief_gear(player)
+    if not pieces:
+        return None
+    labels = _CHIEF_LABELS_I18N.get(lang) or _CHIEF_LABELS_I18N["es"]
+    tiers = _TIER_NAME.get(lang) or _TIER_NAME["es"]
+    parts = []
+    for piece in pieces:
+        label = piece.get("label") or "Pieza"
+        # La etiqueta guardada es la española del hueco: se traduce por hueco.
+        for slot, es_label in _CHIEF_LABELS.items():
+            if label == es_label:
+                label = labels.get(slot, label)
+                break
+        bits = [label]
+        tier = piece.get("tier")
+        if tier:
+            tier_key = str(tier).lower().replace(" ", "").replace("_", "").replace("-", "")
+            bits.append(tiers.get(tier_key, str(tier)))
+        if piece.get("tier_level") is not None:
+            bits.append(f"T{piece['tier_level']}")
+        if piece.get("stars") is not None:
+            bits.append(f"{piece['stars']}★")
+        parts.append(" ".join(bits))
+    return " • ".join(parts)
+
+
+def _troop_total(player: dict) -> int | None:
+    """Total de tropas escaneadas, en cualquier forma plausible."""
+    raw = player.get("troops")
+    if raw is None:
+        return None
+    total = 0
+    if isinstance(raw, dict):
+        for value in raw.values():
+            if isinstance(value, (int, float)):
+                total += int(value)
+            elif isinstance(value, dict):
+                n = _digits_int(_ci_get(value, "count", "amount", "number", "total", "troops"))
+                if n is not None:
+                    total += n
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict):
+                n = _digits_int(_ci_get(item, "count", "amount", "number", "total", "troops"))
+                if n is not None:
+                    total += n
+    return total if total > 0 else None
+
+
+def _parse_tropas(texto: str | None) -> int | None:
+    """"120000" / "120.000" / "120,000" -> 120000."""
+    if not texto:
+        return None
+    digits = "".join(ch for ch in str(texto) if ch.isdigit())
+    return int(digits) if digits else None
+
+
+def _score_player(player: dict, data: dict, modo: str,
+                  tropas_indicadas: int | None, lang: str = "es") -> dict:
+    """Puntaje ponderado 0-1 por factor, solo con los factores que
+    existen. Devuelve {factor: (puntaje, detalle)} y el total."""
+    power = _int0(player.get("power"))
+    furnace = _digits_int(player.get("furnace_level"))
+    heroes = _parse_heroes(player)
+    hero_s, hero_d = _hero_score(heroes, lang)
+    gear_s, gear_d = _chief_gear_score(player, lang)
+    lab = _labyrinth_score(player, data)
+    scanned = _troop_total(player)
+    troops_n = tropas_indicadas if tropas_indicadas is not None else scanned
+    factors: dict[str, tuple[float, str]] = {}
+    if power:
+        factors["power"] = (_clip01((math.log10(power) - 7) / 2.5),
+                            _t(lang, "power_detail", power=_power(power)))
+    if furnace is not None:
+        fv = furnace if furnace <= 10 else 10
+        factors["furnace"] = (_clip01(fv / 10), _t(lang, "furnace_detail", n=fv))
+    if hero_s is not None:
+        factors["heroes"] = (hero_s, hero_d)
+    if gear_s is not None:
+        factors["chief_gear"] = (gear_s, gear_d)
+    if troops_n:
+        factors["troops"] = (_clip01((math.log10(troops_n) - 4) / 2),
+                             _t(lang, "troops_detail_you" if tropas_indicadas is not None else "troops_detail",
+                                n=_num(troops_n)))
+    if lab is not None:
+        factors["labyrinth"] = (_clip01(lab / 2000), _t(lang, "lab_detail", n=lab))
+    weights = {
+        "jugador": {"power": 0.40, "furnace": 0.10, "heroes": 0.30,
+                    "chief_gear": 0.10, "troops": 0.10},
+        "rally": {"troops": 0.45, "power": 0.25, "heroes": 0.15,
+                  "chief_gear": 0.10, "furnace": 0.05},
+        "arena": {"heroes": 0.70, "labyrinth": 0.15, "power": 0.10,
+                  "furnace": 0.05},
+    }[modo]
+    # Un factor solo cuenta si el modo lo usa (si no, saldría con peso
+    # 0% en la tarjeta y confundiría). Los factores sin datos nunca
+    # entran: se excluyen y bajan la confianza, nunca se inventan.
+    factors = {k: v for k, v in factors.items() if k in weights}
+    # Solo pesan los factores que existen: se renormalizan los pesos.
+    present = {k: w for k, w in weights.items() if k in factors}
+    total_w = sum(present.values()) or 1.0
+    total = sum(factors[k][0] * w for k, w in present.items()) / total_w
+    return {"factors": factors, "weights": present, "all_weights": weights,
+            "total_w": total_w, "total": total}
+
+
+def _win_probability(score1: float, score2: float) -> float:
+    """Diferencia de puntaje -> probabilidad estimada (logística,
+    limitada a 5%-95%: nunca se promete un resultado seguro)."""
+    diff = score1 - score2
+    prob = 1.0 / (1.0 + math.exp(-diff * 8.0))
+    return max(0.05, min(0.95, prob))
+
+
+def _confidence(n_factors: int, lang: str = "es") -> str:
+    key = "conf_high" if n_factors >= 5 else ("conf_medium" if n_factors >= 3 else "conf_low")
+    return _t(lang, key)
+
+
+def _factor_label(factor: str, lang: str = "es") -> str:
+    return (_FACTOR_LABEL_I18N.get(lang) or _FACTOR_LABEL_I18N["es"]).get(
+        factor, _FACTOR_LABEL.get(factor, factor))
+
+
+_FACTOR_LABEL = {
+    "power": "⚡ Poder",
+    "furnace": "🔥 Horno",
+    "heroes": "🦸 Héroes",
+    "chief_gear": "🛡️ Equipo de gobernador",
+    "troops": "🪖 Tropas",
+    "labyrinth": "🌀 Laberinto",
+}
+
+
+def _always_reply(fn):
+    """Red de seguridad para todos los comandos: si algo se rompe DESPUÉS
+    del defer (una forma de la API que no esperábamos, un valor raro...),
+    el bot manda un mensaje de error en español en vez de quedarse en
+    "pensando..." para siempre. Probado: discord.py conserva los
+    parámetros del comando porque se preserva __signature__."""
+    @functools.wraps(fn)
+    async def wrapper(self, interaction, *args, **kwargs):
+        try:
+            return await fn(self, interaction, *args, **kwargs)
+        except Exception as exc:
+            logger.exception("TKA Oracle: /%s falló: %s", fn.__name__, exc)
+            try:
+                lang = self._lang(interaction)
+            except Exception:
+                lang = "es"
+            await self._send(interaction, _error_embed(
+                _t(lang, "err_generic_t"),
+                _t(lang, "err_generic_x"),
+                lang,
+            ))
+    wrapper.__signature__ = inspect.signature(fn)
+    return wrapper
 
 
 # --- Base de datos local (solo lectura) ---------------------------------------
@@ -154,6 +1169,72 @@ def _resolve_name(name: str, limit: int = 5):
             ).fetchall()
     except sqlite3.Error:
         return []
+
+
+def _alliance_map() -> dict:
+    """id de alianza (str) -> nombre, de db/alliance.sqlite (alliance_list).
+
+    En users.alliance solo se guarda el ID numérico de la alianza
+    (1 = TKA, 3 = ZUO, 4 = tka); el nombre/tag vive aquí. Si la DB no
+    existe, devuelve {} y el ranking cae al estado y al poder."""
+    try:
+        with closing(sqlite3.connect("db/alliance.sqlite", timeout=30.0)) as conn:
+            return {
+                str(aid): str(name)
+                for aid, name in conn.execute(
+                    "SELECT alliance_id, name FROM alliance_list"
+                ).fetchall()
+            }
+    except sqlite3.Error:
+        return {}
+
+
+def _alliance_tag(alliance, mapping: dict) -> str:
+    """Tag de una alianza a partir de su ID: '[TKA] TheKingsAssemble' -> 'TKA'."""
+    name = mapping.get(str(alliance), "") if alliance is not None else ""
+    if name.startswith("[") and "]" in name:
+        return name[1:name.index("]")]
+    return name.strip().upper() or "—"
+
+
+def _match_label(match, mapping: dict, lang: str = "es") -> str:
+    """'Zakponeck — Estado 2087 [TKA]' (para autocomplete y notas)."""
+    fid, name, kid, alliance, _power = match
+    tag = _alliance_tag(alliance, mapping)
+    estado = f"{_t(lang, 'state_label')} {kid}" if kid else f"{_t(lang, 'state_label')} —"
+    return f"{name} — {estado} [{tag}]" if tag != "—" else f"{name} — {estado}"
+
+
+def _rank_matches(matches, mapping: dict):
+    """Ordena coincidencias de un mismo nombre exacto.
+
+    Regla (Brandon tiene varias cuentas con el mismo nombre, p. ej.
+    dos 'Zakponeck'): 1º estado 2087 (su estado), 2º alianza TKA
+    (su alianza principal), 3º mayor poder. El primero de la lista es
+    el que se muestra; los demás se avisan en la tarjeta con su FID
+    para que se puedan pedir directos."""
+    def key(m):
+        _fid, _name, kid, alliance, power = m
+        return (
+            1 if kid == DEFAULT_KID else 0,
+            1 if _alliance_tag(alliance, mapping) == "TKA" else 0,
+            _int0(power),
+        )
+    return sorted(matches, key=key, reverse=True)
+
+
+def _duplicate_note(name: str, chosen, others, mapping: dict, lang: str = "es") -> str:
+    """Texto para la tarjeta cuando un nombre exacto tiene varios jugadores."""
+    total = len(others) + 1
+    lineas = [
+        _t(lang, "dup_note", total=total, name=name,
+           label=_match_label(chosen, mapping, lang), fid=chosen[0])
+    ]
+    for other in others:
+        lineas.append(
+            _t(lang, "dup_other", label=_match_label(other, mapping, lang), fid=other[0])
+        )
+    return "\n".join(lineas)
 
 
 def _member_count_by_state():
@@ -176,6 +1257,39 @@ def _local_total_members() -> int:
         return 0
 
 
+def _local_nickname(fid: int):
+    """Nombre actual de un jugador según db/users.sqlite, o None."""
+    try:
+        with closing(sqlite3.connect("db/users.sqlite", timeout=30.0)) as conn:
+            row = conn.execute(
+                "SELECT nickname FROM users WHERE fid = ?", (fid,)
+            ).fetchone()
+            return row[0] if row and row[0] else None
+    except sqlite3.Error:
+        return None
+
+
+def _name_history(fid: int, limit: int = 10):
+    """Historial de cambios de nombre de Player Sync.
+
+    Tabla nickname_changes de db/changes.sqlite, que el sync y las
+    ediciones manuales escriben como (fid, old_nickname, new_nickname,
+    change_date). Devuelve [(old, new, date)] del más reciente al más
+    viejo. Si la DB o la tabla no existen, devuelve [] (no hay historial
+    registrado, no un error)."""
+    try:
+        with closing(sqlite3.connect("db/changes.sqlite", timeout=30.0)) as conn:
+            rows = conn.execute(
+                "SELECT old_nickname, new_nickname, change_date "
+                "FROM nickname_changes WHERE fid = ? "
+                "ORDER BY change_date DESC LIMIT ?",
+                (fid, limit),
+            ).fetchall()
+            return [(str(o), str(n), str(d)) for o, n, d in rows]
+    except sqlite3.Error:
+        return []
+
+
 # --- Cog ----------------------------------------------------------------------
 
 
@@ -188,6 +1302,22 @@ class TkaOracle(commands.Cog):
         self._cache: dict[str, tuple[float, int, dict | list | None]] = {}
         self._lock = asyncio.Lock()
         self._last_call = 0.0
+        # Idioma por usuario (user_id -> "es"/"en"/"pl"), SOLO en memoria:
+        # se pierde al reiniciar el bot, igual que /mi-idioma de VoxBot.
+        self._user_lang: dict[int, str] = {}
+
+    def _lang(self, interaction) -> str:
+        """Idioma del usuario que pidió el comando; español por defecto.
+        Tolerante: en pruebas la interacción falsa no tiene `user`."""
+        user = getattr(interaction, "user", None)
+        uid = getattr(user, "id", None) if user is not None else None
+        if uid is None:
+            return "es"
+        return self._user_lang.get(uid, "es")
+
+    def _lang_name(self, interaction) -> str:
+        lang = self._lang(interaction)
+        return LANG_DISPLAY.get(lang, LANG_DISPLAY["es"]).get(lang, lang)
 
     # -- sesión y llave --
 
@@ -224,122 +1354,137 @@ class TkaOracle(commands.Cog):
         hit = self._cache.get(cache_key)
         if hit and time.monotonic() - hit[0] < CACHE_TTL:
             return hit[1], hit[2]
+        # El lock solo ordena el límite de 1,1 s entre consultas: se reserva
+        # el hueco y se suelta ANTES de la llamada HTTP. Antes el lock se
+        # mantenía durante toda la petición (hasta 75 s), así que una
+        # consulta lenta bloqueaba a todos los demás comandos del módulo.
         async with self._lock:
-            wait = MIN_INTERVAL - (time.monotonic() - self._last_call)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            self._last_call = time.monotonic()
-            headers = {"Authorization": f"Bearer {key}"}
-            try:
-                async with self._session_for().get(
-                    f"{BASE_URL}{path}", params=params, headers=headers, timeout=75
-                ) as resp:
-                    status = resp.status
-                    try:
-                        data = await resp.json()
-                    except Exception:
-                        data = None
-            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                logger.warning("TKA Oracle: error de red en %s: %s", path, exc)
-                return 503, None
+            now = time.monotonic()
+            wait = MIN_INTERVAL - (now - self._last_call)
+            self._last_call = now + max(wait, 0.0)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        headers = {"Authorization": f"Bearer {key}"}
+        try:
+            async with self._session_for().get(
+                f"{BASE_URL}{path}", params=params, headers=headers, timeout=HTTP_TIMEOUT
+            ) as resp:
+                status = resp.status
+                try:
+                    data = await resp.json(content_type=None)
+                except Exception:
+                    data = None
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.warning("TKA Oracle: error de red en %s: %s", path, exc)
+            return 503, None
         if status == 429:
             return 429, None
         if status in (200, 202, 401, 403, 404):
             self._cache[cache_key] = (time.monotonic(), status, data)
         return status, data
 
-    def _api_error(self, status: int, what: str) -> discord.Embed | None:
+    def _api_error(self, status: int, what: str, lang: str = "es") -> discord.Embed | None:
         if status == 0:
-            return ERR_NO_KEY
+            return _error_embed(_t(lang, "err_no_key_t"), _t(lang, "err_no_key_x"), lang)
         if status == 401:
-            return _error_embed(
-                "La llave no fue aceptada",
-                "Whiteout Stats rechazó la llave guardada en Player Sync. "
-                "Revísala en **/settings → Player Sync → API Key** y vuelve a guardarla.",
-            )
+            return _error_embed(_t(lang, "err_key_t"), _t(lang, "err_key_x"), lang)
         if status == 403:
-            return _frosty_embed(what)
+            return _frosty_embed(what, lang)
         if status == 404:
             return _error_embed(
-                "No lo encontré",
-                f"No hay datos de {what} en Whiteout Stats. Revisa que el nombre, "
-                "el FID, el estado o el tag de la alianza estén bien escritos. "
-                "El tag de la alianza distingue mayúsculas y minúsculas.",
+                _t(lang, "err_not_found_t"),
+                _t(lang, "err_404_x", what=what),
+                lang,
             )
         if status == 202:
-            return _error_embed(
-                "Jugador nuevo, todavía no hay datos",
-                "Whiteout Stats todavía está buscando a ese jugador por primera vez. "
-                "Inténtalo de nuevo en unos minutos.",
-            )
+            return _error_embed(_t(lang, "err_202_t"), _t(lang, "err_202_x"), lang)
         if status == 429:
-            return ERR_RATE_LIMIT
+            return _error_embed(_t(lang, "err_rate_t"), _t(lang, "err_rate_x"), lang)
         if status == 503:
-            return ERR_SERVICE
+            return _error_embed(_t(lang, "err_service_t"), _t(lang, "err_service_x"), lang)
         return _error_embed(
-            "No se pudo consultar",
-            f"Whiteout Stats devolvió un error ({status}). Inténtalo de nuevo en un rato.",
+            _t(lang, "err_api_t"),
+            _t(lang, "err_api_x", status=status),
+            lang,
         )
 
     async def _send(self, interaction: discord.Interaction, embed: discord.Embed):
-        if interaction.response.is_done():
-            await interaction.followup.send(embed=embed)
-        else:
-            await interaction.response.send_message(embed=embed)
+        """Siempre intenta responder; si el follow-up falla, lo registra
+        en vez de dejar el comando en silencio."""
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed)
+            else:
+                await interaction.response.send_message(embed=embed)
+        except Exception as exc:  # interacción expirada, canal borrado, etc.
+            logger.warning("TKA Oracle: no se pudo responder la interacción: %s", exc)
 
-    async def _resolve_fid(self, texto: str):
-        """'123456' -> FID; un nombre -> FID de la DB local; si no, None."""
+    async def _resolve_fid(self, texto: str, lang: str = "es"):
+        """'123456' -> (FID, None, None); un nombre -> (FID, None, nota).
+
+        Devuelve (fid, error, nota): `nota` solo se llena cuando el
+        nombre exacto tiene varios jugadores y se eligió uno por la
+        regla de _rank_matches (estado 2087, luego TKA, luego poder).
+        Las coincidencias parciales (p. ej. 'Grzenio' también casa con
+        'GrzenioFm') siguen pidiendo el FID exacto como antes, porque
+        ahí no hay un 'nombre' duplicado sino una búsqueda incompleta."""
         texto = (texto or "").strip()
         if texto.isdigit():
-            return int(texto), None
+            return int(texto), None, None
         matches = await asyncio.to_thread(_resolve_name, texto)
+        if not matches:
+            return None, _t(lang, "resolve_not_found", name=texto), None
+        exact = [m for m in matches if str(m[1] or "").lower() == texto.lower()]
+        if exact:
+            if len(exact) == 1:
+                return int(exact[0][0]), None, None
+            mapping = await asyncio.to_thread(_alliance_map)
+            ranked = _rank_matches(exact, mapping)
+            chosen, others = ranked[0], ranked[1:]
+            return int(chosen[0]), None, _duplicate_note(texto, chosen, others, mapping, lang)
         if len(matches) == 1:
-            return int(matches[0][0]), None
-        if len(matches) > 1:
-            lista = "\n".join(f"• {name} — FID `{fid}`" for fid, name, *_ in matches)
-            return None, (
-                f"Hay varios jugadores con ese nombre en la base del bot. "
-                f"Usa el FID exacto:\n{lista}"
-            )
-        return None, (
-            f"No encontré a **{texto}** en la base del bot (TKA, ZUO y tka). "
-            "Whiteout Stats no tiene búsqueda por nombre, solo por FID. "
-            "Pásame su FID (el número que sale debajo de su foto en el juego) "
-            "y te lo busco directo."
-        )
+            return int(matches[0][0]), None, None
+        lista = "\n".join(f"• {name} — FID `{fid}`" for fid, name, *_ in matches)
+        return None, _t(lang, "resolve_several", lista=lista), None
 
     # -- /jugador --
 
     @app_commands.command(name="jugador", description="Tarjeta estilo Oracle de un jugador: poder, horno, kills, alianza.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply
     async def jugador(self, interaction: discord.Interaction, jugador: str):
         await interaction.response.defer(thinking=True)
-        fid, error = await self._resolve_fid(jugador)
+        lang = self._lang(interaction)
+        fid, error, note = await self._resolve_fid(jugador, lang)
         if error:
-            await self._send(interaction, _error_embed("No lo encontré", error))
+            await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
             return
         status, data = await self._get(
             f"/players/{fid}", {"include": "base,heroes,ranks,chief_gear,troops"}
         )
         if status != 200 or not isinstance(data, dict):
-            await self._send(interaction, self._api_error(status, f"el jugador `{fid}`"))
+            await self._send(interaction, self._api_error(
+                status, _t(lang, "what_player", fid=fid), lang))
             return
         p = data.get("player", data)
         alliance = p.get("alliance") or {}
-        embed = _card(f"{p.get('nick_name', 'Jugador')}  •  Estado {p.get('kid', '—')}")
+        embed = _card(
+            f"{p.get('nick_name', 'Jugador')}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
+            lang=lang,
+        )
         if p.get("avatar_url"):
             embed.set_thumbnail(url=p["avatar_url"])
-        _field(embed, "⚡ Poder", _power(p.get("power")))
-        _field(embed, "🔥 Horno", _furnace(p.get("furnace_level")))
-        _field(embed, "⚔️ Kills", _num(p.get("kills")))
-        _field(embed, "👑 VIP", p.get("vip", "—"))
-        _field(embed, "🏰 Alianza", f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
-        _field(embed, "📍 Coordenadas", _coords(p))
+        _field(embed, _t(lang, "f_power"), _power(p.get("power")))
+        _field(embed, _t(lang, "f_furnace"), _furnace(p.get("furnace_level")))
+        _field(embed, _t(lang, "f_kills"), _num(p.get("kills")))
+        _field(embed, _t(lang, "f_vip"), p.get("vip", "—"))
+        _field(embed, _t(lang, "f_alliance"), f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
+        _field(embed, _t(lang, "f_coords"), _coords(p, lang))
         ranks = p.get("ranks") or {}
         if ranks:
-            _field(embed, "🏆 Rank poder (estado)", ranks.get("power", "—"))
-            _field(embed, "🏆 Rank kills (estado)", ranks.get("kills", "—"))
-            _field(embed, "🏆 Rank horno (estado)", ranks.get("furnace", "—"))
+            _field(embed, _t(lang, "f_rank_power"), ranks.get("power", "—"))
+            _field(embed, _t(lang, "f_rank_kills"), ranks.get("kills", "—"))
+            _field(embed, _t(lang, "f_rank_furnace"), ranks.get("furnace", "—"))
         troops = p.get("troops") or {}
         if troops:
             partes = []
@@ -347,18 +1492,28 @@ class TkaOracle(commands.Cog):
                 if isinstance(info, dict):
                     partes.append(f"{nombre}: T{info.get('tier', '?')} FC{info.get('fire_crystal', '?')}")
             if partes:
-                embed.add_field(name="🪖 Tropas", value="\n".join(partes), inline=False)
-        embed.add_field(name="🆔 FID", value=f"`{p.get('fid', fid)}`", inline=False)
-        embed.set_footer(text="TKA BOT • Datos de Whiteout Stats • Pueden tener hasta 1 h de retraso")
+                embed.add_field(name=_t(lang, "f_troops"), value="\n".join(partes), inline=False)
+        gear_text = _chief_gear_text(p, lang)
+        embed.add_field(
+            name=_t(lang, "f_chief"),
+            value=gear_text if gear_text else _t(lang, "gear_unavailable"),
+            inline=False,
+        )
+        embed.add_field(name=_t(lang, "f_fid"), value=f"`{p.get('fid', fid)}`", inline=False)
+        if note:
+            embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+        embed.set_footer(text=_t(lang, "footer_card"))
         await self._send(interaction, embed)
 
     @jugador.autocomplete("jugador")
     async def _jugador_autocomplete(self, interaction: discord.Interaction, current: str):
         try:
+            lang = self._lang(interaction)
             matches = await asyncio.to_thread(_resolve_name, current or "", 25)
+            mapping = await asyncio.to_thread(_alliance_map)
             return [
-                app_commands.Choice(name=f"{name} ({fid})", value=str(fid))
-                for fid, name, *_ in matches
+                app_commands.Choice(name=_match_label(m, mapping, lang), value=str(m[0]))
+                for m in matches
             ]
         except Exception:
             return []
@@ -367,68 +1522,125 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="alianza", description="Tarjeta de una alianza: poder, miembros, líder y top 10.")
     @app_commands.describe(estado="Número del estado, por ejemplo 2087", tag="Tag de la alianza, tal como se escribe (TKA, HTR...)")
+    @_always_reply
     async def alianza(self, interaction: discord.Interaction, estado: int, tag: str):
         await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
         status, data = await self._get(
             f"/alliances/{estado}/{tag}", {"include": "info,roster"}
         )
         if status != 200 or not isinstance(data, dict):
-            await self._send(interaction, self._api_error(status, f"la alianza [{tag}] del estado {estado}"))
+            await self._send(interaction, self._api_error(
+                status, _t(lang, "what_alliance", tag=tag, kid=estado), lang))
             return
         info = data.get("info", data)
         roster = data.get("roster", []) or []
-        top = sorted(roster, key=lambda m: int(m.get("power") or 0), reverse=True)[:10]
-        embed = _card(f"[{info.get('abbr', tag)}] {info.get('name', '')}  •  Estado {estado}")
-        _field(embed, "⚡ Poder total", _power(info.get("power")))
-        _field(embed, "👥 Miembros", info.get("count", len(roster)))
-        _field(embed, "🏆 Rank de poder", info.get("power_rank", "—"))
-        _field(embed, "👑 Líder", info.get("leader_name", "—"))
+        top = sorted(roster, key=lambda m: _int0(m.get("power")), reverse=True)[:10]
+        embed = _card(
+            f"[{info.get('abbr', tag)}] {info.get('name', '')}  •  {_t(lang, 'state_label')} {estado}",
+            lang=lang,
+        )
+        _field(embed, _t(lang, "f_total_power"), _power(info.get("power")))
+        _field(embed, _t(lang, "f_members"), info.get("count", len(roster)))
+        _field(embed, _t(lang, "f_rank_power"), info.get("power_rank", "—"))
+        _field(embed, _t(lang, "f_leader"), info.get("leader_name", "—"))
         if top:
             lineas = [
                 f"{i + 1}. **{m.get('nick_name', '?')}** — {_power(m.get('power'))} • {_furnace(m.get('furnace_level'))}"
                 for i, m in enumerate(top)
             ]
-            embed.add_field(name="🔝 Top 10 por poder", value="\n".join(lineas), inline=False)
-        embed.set_footer(text="TKA BOT • Datos de Whiteout Stats • Roster en caché hasta 10 min")
+            embed.add_field(name=_t(lang, "f_top10"), value="\n".join(lineas), inline=False)
+        embed.set_footer(text=_t(lang, "footer_alianza"))
         await self._send(interaction, embed)
 
     # -- /estado --
 
     @app_commands.command(name="estado", description="Resumen de un estado: jugadores, alianzas, poder y tops.")
     @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @_always_reply
     async def estado(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
-        status, data = await self._get(f"/states/{kid}", {"include": "boards", "limit": 10})
-        if status != 200 or not isinstance(data, dict):
-            await self._send(interaction, self._api_error(status, f"el estado {kid}"))
-            return
-        s = data.get("state", data)
-        boards = data.get("boards", {}) or {}
-        embed = _card(f"Estado {kid}")
-        _field(embed, "👥 Jugadores", _num(s.get("player_count")))
-        _field(embed, "🏰 Alianzas", _num(s.get("alliance_count")))
-        _field(embed, "⚡ Poder total", _power(s.get("power")))
-        _field(embed, "⚔️ Kills totales", _power(s.get("kills")))
-        _field(embed, "📈 Poder promedio", _power(s.get("avg_power")))
-        _field(embed, "🎂 Edad del estado", f"{s.get('age_days', '—')} días")
-        for titulo, key in (("🔝 Top alianzas por poder", "alliance_power"),
-                            ("🔝 Top jugadores por poder", "personal_power")):
-            filas = boards.get(key) or []
-            if filas:
-                lineas = [
-                    f"{i + 1}. **{f.get('abbr') or f.get('nick_name', '?')}** — {_power(f.get('score'))}"
-                    for i, f in enumerate(filas[:10])
-                ]
-                embed.add_field(name=titulo, value="\n".join(lineas), inline=False)
-        await self._send(interaction, embed)
+        lang = self._lang(interaction)
+        try:
+            # 1) Resumen del estado solo, sin boards: es la llamada rápida
+            # y pequeña. Antes se pedía ?include=boards&limit=10 en la
+            # misma llamada y la forma de `boards` no está documentada:
+            # si venía como lista, `boards.get(key)` rompía con
+            # AttributeError DESPUÉS del defer y sin try/except, así que
+            # el bot se quedaba en "pensando..." sin responder nunca.
+            status, data = await self._get(f"/states/{kid}")
+            if status != 200 or not isinstance(data, dict):
+                await self._send(interaction, self._api_error(
+                    status, _t(lang, "what_state", kid=kid), lang))
+                return
+            s = data.get("state") if isinstance(data.get("state"), dict) else data
+            embed = _card(f"{_t(lang, 'state_label')} {kid}", lang=lang)
+            _field(embed, _t(lang, "f_players"), _num(s.get("player_count")))
+            _field(embed, _t(lang, "f_alliances"), _num(s.get("alliance_count")))
+            _field(embed, _t(lang, "f_total_power"), _power(s.get("power")))
+            _field(embed, _t(lang, "f_total_kills"), _power(s.get("kills")))
+            _field(embed, _t(lang, "f_avg_power"), _power(s.get("avg_power")))
+            _field(embed, _t(lang, "f_state_age"), _t(lang, "f_days", n=s.get('age_days', '—')))
+            # 2) Tops por separado, con el endpoint documentado
+            # GET /v1/states/{kid}/ranks?board=...&limit=10. Primero se
+            # aprovecha `boards` si venía en la respuesta del paso 1;
+            # si no, se piden los dos tableros EN PARALELO (asyncio.gather)
+            # en vez de uno tras otro: con la API tardando segundos por
+            # llamada, eso recorta la espera casi a la mitad. Si un
+            # tablero falla, simplemente no se muestra esa lista, pero
+            # la tarjeta sí sale.
+            wanted = ((_t(lang, "f_top_alliances"), "alliance_power"),
+                      (_t(lang, "f_top_players"), "personal_power"))
+            missing = []
+            rows_by_key = {}
+            for titulo, key in wanted:
+                filas = _board_rows(data.get("boards"), key)
+                if filas:
+                    rows_by_key[key] = filas
+                else:
+                    missing.append(key)
+            if missing:
+                results = await asyncio.gather(
+                    *(self._get(f"/states/{kid}/ranks", {"board": key, "limit": 10})
+                      for key in missing),
+                    return_exceptions=True,
+                )
+                for key, result in zip(missing, results):
+                    if isinstance(result, tuple) and len(result) == 2 and result[0] == 200:
+                        rows_by_key[key] = _rows_from(result[1])
+            for titulo, key in wanted:
+                filas = rows_by_key.get(key) or []
+                if filas:
+                    lineas = [
+                        f"{i + 1}. **{f.get('abbr') or f.get('nick_name', '?')}** — {_power(f.get('score'))}"
+                        for i, f in enumerate(filas[:10])
+                        if isinstance(f, dict)
+                    ]
+                    if lineas:
+                        embed.add_field(name=titulo, value="\n".join(lineas), inline=False)
+            await self._send(interaction, embed)
+        except Exception as exc:  # nunca dejar un defer sin respuesta
+            logger.exception("TKA Oracle: /estado %s falló: %s", kid, exc)
+            await self._send(interaction, _error_embed(
+                _t(lang, "estado_fail_t"),
+                _t(lang, "estado_fail_x", kid=kid),
+                lang,
+            ))
 
     # -- /prep (SvS) --
 
     @app_commands.command(name="prep", description="Puntos de preparación SvS de un estado (detalle = Frosty $4/mes).")
     @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @_always_reply
     async def prep(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
-        status, data = await self._get(f"/states/{kid}/svs")
+        # Las dos llamadas son independientes, así que van EN PARALELO
+        # (asyncio.gather) en vez de una tras otra: eso recorta la espera
+        # casi a la mitad cuando la API tarda segundos por llamada.
+        (status, data), (scores_status, scores) = await asyncio.gather(
+            self._get(f"/states/{kid}/svs"),
+            self._get(f"/states/{kid}/svs/scores"),
+        )
         if status == 403:
             await self._send(interaction, _frosty_embed("Los puntos de preparación SvS por día"))
             return
@@ -447,7 +1659,6 @@ class TkaOracle(commands.Cog):
         _field(embed, "🆚 Rival", svs.get("opponent_kid", svs.get("opponent", "—")))
         _field(embed, "📅 Temporada", svs.get("season", "—"))
         _field(embed, "📌 Etapa", svs.get("stage", "—"))
-        scores_status, scores = await self._get(f"/states/{kid}/svs/scores")
         if scores_status == 403:
             embed.add_field(
                 name="📊 Puntos por día",
@@ -477,9 +1688,10 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="find", description="Ubicación de un jugador: coordenadas y escudo.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply
     async def find(self, interaction: discord.Interaction, jugador: str):
         await interaction.response.defer(thinking=True)
-        fid, error = await self._resolve_fid(jugador)
+        fid, error, note = await self._resolve_fid(jugador)
         if error:
             await self._send(interaction, _error_embed("No lo encontré", error))
             return
@@ -504,6 +1716,8 @@ class TkaOracle(commands.Cog):
                   "no como que no tenga escudo.",
             inline=False,
         )
+        if note:
+            embed.add_field(name="⚠️ Nombre duplicado", value=note, inline=False)
         await self._send(interaction, embed)
 
     @find.autocomplete("jugador")
@@ -514,6 +1728,7 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="leaderboard", description="Top 10 de jugadores por poder de un estado (por defecto 2087).")
     @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @_always_reply
     async def leaderboard(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
         status, data = await self._get(
@@ -522,9 +1737,7 @@ class TkaOracle(commands.Cog):
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"el tablero de poder del estado {kid}"))
             return
-        rows = data.get("ranks") or data.get("entries") or data.get("board") or []
-        if not rows and isinstance(data, list):
-            rows = data
+        rows = _rows_from(data)
         embed = _card(f"Top 10 por poder — Estado {kid}")
         if not rows:
             embed.description = "No hay filas en el tablero por ahora."
@@ -543,6 +1756,7 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="top", description="Top 10 de alianzas por poder de un estado (por defecto 2087).")
     @app_commands.describe(kid="Número del estado, por ejemplo 2087")
+    @_always_reply
     async def top(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
         status, data = await self._get(
@@ -551,9 +1765,7 @@ class TkaOracle(commands.Cog):
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"el tablero de alianzas del estado {kid}"))
             return
-        rows = data.get("ranks") or data.get("entries") or data.get("board") or []
-        if not rows and isinstance(data, list):
-            rows = data
+        rows = _rows_from(data)
         embed = _card(f"Top 10 alianzas por poder — Estado {kid}")
         if not rows:
             embed.description = "No hay filas en el tablero por ahora."
@@ -571,6 +1783,7 @@ class TkaOracle(commands.Cog):
     # -- /pulse --
 
     @app_commands.command(name="pulse", description="Resumen de la red que sí podemos medir: estado 2087 y la base del bot.")
+    @_always_reply
     async def pulse(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         status, data = await self._get(f"/states/{DEFAULT_KID}")
@@ -602,6 +1815,7 @@ class TkaOracle(commands.Cog):
     # -- /transfers --
 
     @app_commands.command(name="transfers", description="Ventana de transferencias: lo que sí sabemos (sin inventar calendario).")
+    @_always_reply
     async def transfers(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         by_state = await asyncio.to_thread(_member_count_by_state)
@@ -631,6 +1845,7 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="hive", description="Colmena de una alianza: miembros con coordenadas y escudo (texto, no imagen).")
     @app_commands.describe(estado="Número del estado, por ejemplo 2087", tag="Tag de la alianza, tal como se escribe")
+    @_always_reply
     async def hive(self, interaction: discord.Interaction, estado: int, tag: str):
         await interaction.response.defer(thinking=True)
         status, data = await self._get(
@@ -649,10 +1864,12 @@ class TkaOracle(commands.Cog):
             "no que no tenga escudo."
         )
         # El roster básico no trae x/y ni escudo por miembro; se pide por jugador
-        # solo para los primeros 10, para no gastar consultas.
-        lineas = []
-        for m in sorted(roster, key=lambda x: int(x.get("power") or 0), reverse=True)[:10]:
-            fid = m.get("fid") or m.get("chief_id")
+        # solo para los primeros 10, para no gastar consultas. Las 10
+        # consultas van EN PARALELO (asyncio.gather): el limitador de
+        # 1,1 s entre consultas sigue vigente, pero las respuestas HTTP se
+        # solapan en vez de sumarse una tras otra.
+        async def _hive_line(member: dict) -> str:
+            fid = member.get("fid") or member.get("chief_id")
             coord, shield = "—", "sin datos"
             if fid:
                 st, pdata = await self._get(f"/players/{fid}", {"include": "base"})
@@ -660,9 +1877,12 @@ class TkaOracle(commands.Cog):
                     p = pdata.get("player", pdata)
                     coord = _coords(p)
                     shield = _shield_text(p)
-            lineas.append(
-                f"**{m.get('nick_name', '?')}** — {_power(m.get('power'))} • {coord} • {shield}"
+            return (
+                f"**{member.get('nick_name', '?')}** — {_power(member.get('power'))} • {coord} • {shield}"
             )
+
+        top10 = sorted(roster, key=lambda x: _int0(x.get("power")), reverse=True)[:10]
+        lineas = await asyncio.gather(*(_hive_line(m) for m in top10))
         if lineas:
             embed.add_field(name="🔝 Top 10 (coordenadas y escudo)", value="\n".join(lineas), inline=False)
         embed.add_field(
@@ -673,27 +1893,314 @@ class TkaOracle(commands.Cog):
         )
         await self._send(interaction, embed)
 
+    # -- /arena --
+
+    @app_commands.command(name="arena", description="Arena Lineup de un jugador: sus 5 héroes y el equipo de cada uno.")
+    @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply
+    async def arena(self, interaction: discord.Interaction, jugador: str):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        try:
+            fid, error, note = await self._resolve_fid(jugador, lang)
+            if error:
+                await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
+                return
+            # Solo base + heroes: los ranks, tropas y chief_gear no hacen
+            # falta para la alineación de arena, así que no se piden
+            # (una llamada más ligera = respuesta más rápida y menos
+            # consultas gastadas). `heroes` ya trae el equipo de cada
+            # héroe según la documentación de Whiteout Stats.
+            status, data = await self._get(
+                f"/players/{fid}", {"include": "base,heroes"}
+            )
+            if status != 200 or not isinstance(data, dict):
+                await self._send(interaction, self._api_error(
+                    status, _t(lang, "what_player", fid=fid), lang))
+                return
+            p = data.get("player", data) if isinstance(data.get("player"), dict) else data
+            heroes = _parse_heroes(p)
+            if not heroes:
+                await self._send(interaction, _error_embed(
+                    _t(lang, "arena_no_data_t"),
+                    _t(lang, "arena_no_data_x",
+                       name=p.get('nick_name', 'este jugador'), fid=fid),
+                    lang,
+                ))
+                return
+            alliance = p.get("alliance") or {}
+            lab = _labyrinth_score(p, data)
+            embed = _card(
+                f"Arena Lineup — {p.get('nick_name', 'Jugador')}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
+                lang=lang,
+            )
+            if p.get("avatar_url"):
+                embed.set_thumbnail(url=p["avatar_url"])
+            _field(embed, _t(lang, "f_labyrinth"), _num(lab) if lab is not None else "—")
+            _field(embed, _t(lang, "f_alliance"), f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
+            _field(embed, _t(lang, "f_furnace"), _furnace(p.get("furnace_level")))
+            labels = _GEAR_LABELS_I18N.get(lang) or _GEAR_LABELS_I18N["es"]
+            for i, hero in enumerate(heroes[:5]):
+                gear = hero["gear"]
+                if gear:
+                    gear_text = "  •  ".join(
+                        f"{labels[slot]} {_t(lang, 'lvl_abbr')} {gear[slot]}" for slot in GEAR_SLOTS if slot in gear
+                    )
+                else:
+                    gear_text = _t(lang, "hero_gear_unavailable")
+                embed.add_field(
+                    name=f"{i + 1}. {hero['name']}",
+                    value=f"{_t(lang, 'lvl_abbr')} {hero['level']}  •  {hero['stars']}★  •  {_t(lang, 'skills_label')} {hero['skills']}\n{gear_text}",
+                    inline=False,
+                )
+            embed.add_field(
+                name=_t(lang, "f_fid"),
+                value=f"`{p.get('fid', fid)}`",
+                inline=False,
+            )
+            if note:
+                embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+            embed.set_footer(text=_t(lang, "footer_card"))
+            await self._send(interaction, embed)
+        except Exception as exc:  # nunca dejar un defer sin respuesta
+            logger.exception("TKA Oracle: /arena %s falló: %s", jugador, exc)
+            await self._send(interaction, _error_embed(
+                _t(lang, "arena_fail_t"),
+                _t(lang, "arena_fail_x"),
+                lang,
+            ))
+
+    @arena.autocomplete("jugador")
+    async def _arena_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+
+    # -- /simular --
+
+    @app_commands.command(name="simular", description="Simulador de batalla (ESTIMACIÓN): compara dos jugadores y estima quién gana.")
+    @app_commands.describe(
+        jugador1="Nombre (si está en TKA/ZUO/tka) o FID del primer jugador",
+        jugador2="Nombre (si está en TKA/ZUO/tka) o FID del segundo jugador",
+        modo="jugador: 1 contra 1 • rally: rally contra rally • arena: alineación contra alineación",
+        tropas1="Solo para rally: cuántas tropas manda el jugador 1 (ej. 120000)",
+        tropas2="Solo para rally: cuántas tropas manda el jugador 2 (ej. 120000)",
+    )
+    @app_commands.choices(modo=[
+        app_commands.Choice(name="jugador — 1 contra 1", value="jugador"),
+        app_commands.Choice(name="rally — rally contra rally", value="rally"),
+        app_commands.Choice(name="arena — alineación contra alineación", value="arena"),
+    ])
+    @_always_reply
+    async def simular(self, interaction: discord.Interaction, jugador1: str,
+                      jugador2: str, modo: str = "jugador",
+                      tropas1: str | None = None, tropas2: str | None = None):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        try:
+            fid1, err1, note1 = await self._resolve_fid(jugador1, lang)
+            if err1:
+                await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), err1, lang))
+                return
+            fid2, err2, note2 = await self._resolve_fid(jugador2, lang)
+            if err2:
+                await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), err2, lang))
+                return
+            if fid1 == fid2:
+                await self._send(interaction, _error_embed(
+                    _t(lang, "sim_same_t"),
+                    _t(lang, "sim_same_x"),
+                    lang,
+                ))
+                return
+            t1 = _parse_tropas(tropas1)
+            t2 = _parse_tropas(tropas2)
+            if modo == "rally" and (t1 is None or t2 is None):
+                await self._send(interaction, _error_embed(
+                    _t(lang, "sim_no_troops_t"),
+                    _t(lang, "sim_no_troops_x"),
+                    lang,
+                ))
+                return
+            # Las dos consultas en paralelo: el lock solo reserva el hueco
+            # de 1,1 s, las llamadas HTTP ya corren a la vez.
+            (st1, d1), (st2, d2) = await asyncio.gather(
+                self._get(f"/players/{fid1}",
+                          {"include": "base,heroes,ranks,chief_gear,troops"}),
+                self._get(f"/players/{fid2}",
+                          {"include": "base,heroes,ranks,chief_gear,troops"}),
+            )
+            if st1 != 200 or not isinstance(d1, dict):
+                await self._send(interaction, self._api_error(
+                    st1, _t(lang, "what_player", fid=fid1), lang))
+                return
+            if st2 != 200 or not isinstance(d2, dict):
+                await self._send(interaction, self._api_error(
+                    st2, _t(lang, "what_player", fid=fid2), lang))
+                return
+            p1 = d1.get("player", d1) if isinstance(d1.get("player"), dict) else d1
+            p2 = d2.get("player", d2) if isinstance(d2.get("player"), dict) else d2
+            s1 = _score_player(p1, d1, modo, t1, lang)
+            s2 = _score_player(p2, d2, modo, t2, lang)
+            prob1 = _win_probability(s1["total"], s2["total"])
+            conf = _confidence(min(len(s1["factors"]), len(s2["factors"])), lang)
+            n1 = p1.get("nick_name", "Jugador 1")
+            n2 = p2.get("nick_name", "Jugador 2")
+            modo_label = {"jugador": _t(lang, "sim_mode_jugador"),
+                          "rally": _t(lang, "sim_mode_rally"),
+                          "arena": _t(lang, "sim_mode_arena")}.get(modo, modo)
+            ganador = n1 if prob1 >= 0.5 else n2
+            prob_g = max(prob1, 1 - prob1)
+            embed = _card(f"{_t(lang, 'sim_title_prefix')} — {n1} vs {n2}", lang=lang)
+            embed.description = (
+                f"**{_t(lang, 'sim_desc_mode', mode=modo_label)}**\n"
+                f"**{_t(lang, 'sim_desc_est', winner=ganador, prob=f'{prob_g:.0%}')}**\n"
+                f"**{_t(lang, 'sim_desc_conf', conf=conf, n=min(len(s1['factors']), len(s2['factors'])))}**"
+            )
+            for name, player, score in ((n1, p1, s1), (n2, p2, s2)):
+                lineas = []
+                for factor, (value, detalle) in score["factors"].items():
+                    peso = score["weights"].get(factor, 0) / score["total_w"]
+                    lineas.append(
+                        f"{_factor_label(factor, lang)}: {value:.2f} "
+                        f"({_t(lang, 'sim_weight')} {peso:.0%}) — {detalle}"
+                    )
+                faltan = [label for key, label in _FACTOR_LABEL_I18N[lang].items()
+                          if key in score["all_weights"] and key not in score["factors"]]
+                if faltan:
+                    lineas.append(_t(lang, "sim_no_data", lista=", ".join(faltan)))
+                gear_text = _chief_gear_text(player, lang)
+                if gear_text:
+                    lineas.append(_t(lang, "sim_gear_line", gear=gear_text))
+                embed.add_field(
+                    name=f"{name} — {_t(lang, 'sim_score_label')} {score['total']:.2f}",
+                    value="\n".join(lineas) if lineas else _t(lang, "no_data"),
+                    inline=False,
+                )
+            embed.set_footer(text=_t(lang, "footer_simular"))
+            if note1:
+                embed.add_field(name=f"{_t(lang, 'f_dup')} {_t(lang, 'dup_p1')}", value=note1, inline=False)
+            if note2:
+                embed.add_field(name=f"{_t(lang, 'f_dup')} {_t(lang, 'dup_p2')}", value=note2, inline=False)
+            await self._send(interaction, embed)
+        except Exception as exc:  # nunca dejar un defer sin respuesta
+            logger.exception("TKA Oracle: /simular %s vs %s falló: %s", jugador1, jugador2, exc)
+            await self._send(interaction, _error_embed(
+                _t(lang, "sim_fail_t"),
+                _t(lang, "sim_fail_x"),
+                lang,
+            ))
+
+    @simular.autocomplete("jugador1")
+    async def _simular_autocomplete1(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    @simular.autocomplete("jugador2")
+    async def _simular_autocomplete2(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    # -- /namewatch --
+
+    @app_commands.command(name="namewatch", description="Historial de cambios de nombre de un jugador, según lo registrado por el bot.")
+    @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply
+    async def namewatch(self, interaction: discord.Interaction, jugador: str):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        try:
+            fid, error, note = await self._resolve_fid(jugador, lang)
+            if error:
+                await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
+                return
+            # Nombre actual: primero Whiteout Stats, si no, la base local.
+            current = None
+            status, data = await self._get(f"/players/{fid}", {"include": "base"})
+            if status == 200 and isinstance(data, dict):
+                p = data.get("player", data) if isinstance(data.get("player"), dict) else data
+                current = p.get("nick_name")
+            if not current:
+                current = await asyncio.to_thread(_local_nickname, fid)
+            if status != 200 and not current:
+                await self._send(interaction, self._api_error(
+                    status, _t(lang, "what_player", fid=fid), lang))
+                return
+            changes = await asyncio.to_thread(_name_history, fid)
+            embed = _card(
+                f"Namewatch — {current or 'Jugador'}  •  FID {fid}",
+                lang=lang,
+            )
+            _field(embed, _t(lang, "f_current_name"), current or "—")
+            _field(embed, _t(lang, "f_fid"), f"`{fid}`")
+            if not changes:
+                embed.add_field(
+                    name=_t(lang, "f_name_changes_list"),
+                    value=_t(lang, "f_no_name_changes"),
+                    inline=False,
+                )
+            else:
+                lineas = [
+                    f"• `{old}` ➜ `{new}` — {fecha}"
+                    for old, new, fecha in changes
+                ]
+                embed.add_field(
+                    name=_t(lang, "f_name_changes", n=len(changes)),
+                    value="\n".join(lineas),
+                    inline=False,
+                )
+            embed.set_footer(text=_t(lang, "footer_namewatch"))
+            if note:
+                embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+            await self._send(interaction, embed)
+        except Exception as exc:  # nunca dejar un defer sin respuesta
+            logger.exception("TKA Oracle: /namewatch %s falló: %s", jugador, exc)
+            await self._send(interaction, _error_embed(
+                _t(lang, "namewatch_fail_t"),
+                _t(lang, "namewatch_fail_x"),
+                lang,
+            ))
+
+    @namewatch.autocomplete("jugador")
+    async def _namewatch_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
     # -- /tka-oracle (ayuda) --
 
     @app_commands.command(name="tka-oracle", description="Ayuda: qué hace el módulo TKA Oracle y sus comandos.")
+    @_always_reply
     async def tka_oracle(self, interaction: discord.Interaction):
-        embed = _card("TKA Oracle — ayuda")
+        lang = self._lang(interaction)
+        embed = _card("TKA Oracle — ayuda", lang=lang)
         embed.description = (
-            "Comandos estilo Oracle, con datos públicos de Whiteout Stats. "
-            "Todo sale como tarjeta azul hielo de **TKA BOT**.\n\n"
-            "• **/jugador** `Zakponeck` — tarjeta de un jugador\n"
-            "• **/alianza** `2087` `TKA` — tarjeta de una alianza y su top 10\n"
-            "• **/estado** `2087` — resumen del estado y sus tops\n"
-            "• **/prep** `2087` — SvS (el detalle por día necesita Frosty $4/mes)\n"
-            "• **/find** `Zakponeck` — coordenadas y escudo de un jugador\n"
-            "• **/leaderboard** `2087` — top 10 de jugadores por poder\n"
-            "• **/top** `2087` — top 10 de alianzas por poder\n"
-            "• **/pulse** — resumen del estado 2087 y de la base del bot\n"
-            "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
-            "• **/hive** `2087` `TKA` — colmena en texto, con coordenadas y escudo\n\n"
-            "Los datos pueden tener hasta 1 hora de retraso y quedan en caché "
-            "10 minutos. La llave es la misma de Player Sync (/settings → API Key)."
+            (HELP_BODY.get(lang) or HELP_BODY["es"])
+            + "\n\n" + _t(lang, "help_lang_line")
         )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    # -- /idioma (por usuario, como /mi-idioma de VoxBot) --
+
+    @app_commands.command(name="idioma", description="Tu idioma para las tarjetas de TKA Oracle: español, inglés o polaco.")
+    @app_commands.describe(idioma="El idioma en el que quieres ver tus tarjetas")
+    @app_commands.choices(idioma=[
+        app_commands.Choice(name="español", value="es"),
+        app_commands.Choice(name="English", value="en"),
+        app_commands.Choice(name="polski", value="pl"),
+    ])
+    @_always_reply
+    async def idioma(self, interaction: discord.Interaction, idioma: str):
+        # Sin defer: la respuesta es efímera y solo para quien la pide.
+        if idioma not in LANGS:
+            await interaction.response.send_message(embed=_error_embed(
+                _t("es", "idioma_bad_t"), _t("es", "idioma_bad_x"), "es",
+            ), ephemeral=True)
+            return
+        user = getattr(interaction, "user", None)
+        uid = getattr(user, "id", None) if user is not None else None
+        if uid is not None:
+            # SOLO en memoria: se pierde al reiniciar el bot, como
+            # /mi-idioma de VoxBot. No se guarda en ninguna base de datos.
+            self._user_lang[uid] = idioma
+        lang_name = LANG_DISPLAY.get(idioma, LANG_DISPLAY["es"]).get(idioma, idioma)
+        embed = _card(_t(idioma, "idioma_ok_t"), lang=idioma)
+        embed.description = _t(idioma, "idioma_ok_x", lang_name=lang_name)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
