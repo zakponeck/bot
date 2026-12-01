@@ -24,7 +24,7 @@ import os
 import sqlite3
 import time
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import aiohttp
 import discord
@@ -110,6 +110,14 @@ I18N = {
         "f_no_name_changes": "No hay cambios de nombre registrados todavía para este jugador. El bot solo guarda los cambios desde que lo vigila (Player Sync): si cambió de nombre antes de entrar al registro, ese cambio no quedó guardado.",
         "gear_unavailable": "No disponible en Whiteout Stats",
         "hero_gear_unavailable": "Equipo no disponible en Whiteout Stats",
+        "equipo_title": "EQUIPO DE GOBERNADOR",
+        "equipo_subtitle": "CHIEF GEAR  •  GUÍA DE EQUIPOS",
+        "equipo_caption": "🛡️ Equipo de gobernador de **{name}** • [{tag}] {alliance} • {furnace} • FID `{fid}`",
+        "equipo_no_data_t": "Sin equipo de gobernador",
+        "equipo_no_data_x": "Whiteout Stats no tiene el equipo de gobernador de **{name}** (FID `{fid}`) escaneado todavía. No invento piezas: inténtalo de nuevo en un rato, o prueba con otro jugador.",
+        "equipo_no_piece": "Sin datos",
+        "equipo_star_note": "★ = estrellas (esquina inferior izquierda, como en el juego).",
+        "equipo_no_file": "No se pudo dibujar la tarjeta de equipo (faltan los iconos en el bot). La tarjeta de texto sí salió arriba.",
         "arena_no_data_t": "Sin datos de arena",
         "arena_no_data_x": "Whiteout Stats no tiene el equipo de arena de **{name}** (FID `{fid}`). Eso pasa cuando su alineación todavía no se ha escaneado, o cuando el jugador la tiene oculta. No invento héroes ni equipo: inténtalo de nuevo en un rato, o prueba con otro jugador.",
         "arena_fail_t": "No se pudo armar la tarjeta de arena",
@@ -129,6 +137,27 @@ I18N = {
         "sim_title_prefix": "Simulador", "sim_weight": "peso",
         "dup_p1": "(jugador 1)", "dup_p2": "(jugador 2)",
         "sim_no_data": "Sin datos: {lista}", "sim_gear_line": "🛡️ Equipo: {gear}",
+        "comparar_title": "Comparación",
+        "comparar_gear_title": "Equipo de gobernador",
+        "comparar_heroes_title": "Top 3 héroes",
+        "comparar_caption": "Comparación: **{n1}** vs **{n2}**",
+        "comparar_ventaja": "Ventaja estimada: **{winner}** ({prob} de probabilidad estimada, puntaje {sw:.2f} vs {sl:.2f}). ESTIMACIÓN, no es un resultado garantizado • Oracle estima igual: con datos escaneados, no con el motor del juego",
+        "comparar_fail_t": "No se pudo armar la comparación",
+        "comparar_fail_x": "Whiteout Stats respondió algo que no supe leer para uno de los dos jugadores. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "comparar_gear_score": "🛡️ Equipo de gobernador",
+        "tophornos_title": "Top hornos — base del bot",
+        "tophornos_list": "🔝 Top {n} por horno",
+        "tophornos_empty_t": "Sin miembros cargados",
+        "tophornos_empty_x": "Todavía no hay miembros cargados en la base del bot. Falta importar con Player Sync (/settings → Player Sync): cuando el sync cargue los miembros, este ranking saldrá de ahí.",
+        "tophornos_note": "De la base local del bot (Player Sync), no de Whiteout Stats. El ranking solo por poder es /leaderboard.",
+        "prep_battle_f": "⏳ Próxima batalla SvS",
+        "prep_rival_line": "🆚 Rival: Estado {kid}",
+        "prep_countdown": "⏳ Faltan: {countdown}",
+        "prep_passed": "⏳ La hora de la batalla ya pasó",
+        "prep_fallback_note": "(fecha guardada en el bot, no de la API)",
+        "prep_cd_dhm": "{d} días, {h} h y {m} min",
+        "prep_cd_hm": "{h} h y {m} min",
+        "prep_cd_m": "{m} min",
         "sim_desc_mode": "Modo: {mode}",
         "sim_desc_est": "Estimación: {winner} ganaría con **{prob}** de probabilidad estimada.",
         "sim_desc_conf": "Confianza de la estimación: {conf} ({n} factores con datos de los dos lados).",
@@ -144,9 +173,9 @@ I18N = {
         "what_state": "el estado {kid}",
         "what_board_power": "el tablero de poder del estado {kid}",
         "what_board_alliance": "el tablero de alianzas del estado {kid}",
-        "help_lang_line": "Tu idioma: **español** (cámbialo con /idioma). Solo tuyo: se guarda en memoria y se pierde al reiniciar el bot.",
+        "help_lang_line": "Tu idioma: **español** (cámbialo con /idioma). Solo tuyo: guardado en la base del bot.",
         "idioma_ok_t": "Idioma cambiado",
-        "idioma_ok_x": "De ahora en adelante tus tarjetas de TKA Oracle salen en **{lang_name}**. Solo para ti: se guarda en memoria y se pierde cuando el bot se reinicia.",
+        "idioma_ok_x": "De ahora en adelante tus tarjetas de TKA Oracle salen en **{lang_name}**. Solo para ti: queda guardado en la base del bot, así que sobrevive a reinicios.",
         "idioma_bad_t": "Idioma no válido",
         "idioma_bad_x": "Elige uno: español, inglés o polaco.",
     },
@@ -199,6 +228,14 @@ I18N = {
         "f_no_name_changes": "No name changes recorded yet for this player. The bot only saves changes from when it started tracking them (Player Sync): if they changed their name before entering the records, that change was not saved.",
         "gear_unavailable": "Not available in Whiteout Stats",
         "hero_gear_unavailable": "Gear not available in Whiteout Stats",
+        "equipo_title": "GOVERNOR GEAR",
+        "equipo_subtitle": "CHIEF GEAR  •  GEAR GUIDE",
+        "equipo_caption": "🛡️ Governor gear of **{name}** • [{tag}] {alliance} • {furnace} • FID `{fid}`",
+        "equipo_no_data_t": "No governor gear",
+        "equipo_no_data_x": "Whiteout Stats has no governor gear scanned yet for **{name}** (FID `{fid}`). I do not make up pieces: try again in a while, or try another player.",
+        "equipo_no_piece": "No data",
+        "equipo_star_note": "★ = stars (bottom-left corner, as in the game).",
+        "equipo_no_file": "Could not draw the gear card (the icons are missing in the bot). The text card above did come out.",
         "arena_no_data_t": "No arena data",
         "arena_no_data_x": "Whiteout Stats has no arena lineup for **{name}** (FID `{fid}`). That happens when their lineup has not been scanned yet, or when the player keeps it hidden. I do not make up heroes or gear: try again in a while, or try another player.",
         "arena_fail_t": "Could not build the arena card",
@@ -218,6 +255,27 @@ I18N = {
         "sim_title_prefix": "Simulator", "sim_weight": "weight",
         "dup_p1": "(player 1)", "dup_p2": "(player 2)",
         "sim_no_data": "No data: {lista}", "sim_gear_line": "🛡️ Gear: {gear}",
+        "comparar_title": "Comparison",
+        "comparar_gear_title": "Governor gear",
+        "comparar_heroes_title": "Top 3 heroes",
+        "comparar_caption": "Comparison: **{n1}** vs **{n2}**",
+        "comparar_ventaja": "Estimated advantage: **{winner}** ({prob} estimated probability, score {sw:.2f} vs {sl:.2f}). ESTIMATE, not a guaranteed result • Oracle estimates the same way: from scanned data, not the game engine",
+        "comparar_fail_t": "Could not build the comparison",
+        "comparar_fail_x": "Whiteout Stats answered something I could not read for one of the two players. Try again in a minute; if it keeps happening, let us know.",
+        "comparar_gear_score": "🛡️ Governor gear",
+        "tophornos_title": "Top furnaces — bot database",
+        "tophornos_list": "🔝 Top {n} by furnace",
+        "tophornos_empty_t": "No members loaded",
+        "tophornos_empty_x": "There are no members loaded in the bot's database yet. Player Sync import is pending (/settings → Player Sync): once the sync loads the members, this ranking will come from there.",
+        "tophornos_note": "From the bot's local database (Player Sync), not Whiteout Stats. The power-only ranking is /leaderboard.",
+        "prep_battle_f": "⏳ Next SvS battle",
+        "prep_rival_line": "🆚 Opponent: State {kid}",
+        "prep_countdown": "⏳ Remaining: {countdown}",
+        "prep_passed": "⏳ The battle time has already passed",
+        "prep_fallback_note": "(date saved in the bot, not from the API)",
+        "prep_cd_dhm": "{d} days, {h} h and {m} min",
+        "prep_cd_hm": "{h} h and {m} min",
+        "prep_cd_m": "{m} min",
         "sim_desc_mode": "Mode: {mode}",
         "sim_desc_est": "Estimate: {winner} would win with an estimated probability of **{prob}**.",
         "sim_desc_conf": "Estimate confidence: {conf} ({n} factors with data on both sides).",
@@ -233,9 +291,9 @@ I18N = {
         "what_state": "state {kid}",
         "what_board_power": "the power leaderboard of state {kid}",
         "what_board_alliance": "the alliance leaderboard of state {kid}",
-        "help_lang_line": "Your language: **English** (change it with /idioma). Just for you: it is kept in memory and is lost when the bot restarts.",
+        "help_lang_line": "Your language: **English** (change it with /idioma). Just for you: saved in the bot's database.",
         "idioma_ok_t": "Language changed",
-        "idioma_ok_x": "From now on your TKA Oracle cards will be in **{lang_name}**. Just for you: it is kept in memory and is lost when the bot restarts.",
+        "idioma_ok_x": "From now on your TKA Oracle cards will be in **{lang_name}**. Just for you: saved in the bot's database, so it survives restarts.",
         "idioma_bad_t": "Invalid language",
         "idioma_bad_x": "Choose one: Spanish, English or Polish.",
     },
@@ -288,6 +346,14 @@ I18N = {
         "f_no_name_changes": "Nie zapisano jeszcze żadnych zmian nazwy tego gracza. Bot zapisuje zmiany tylko od momentu, gdy zaczął go obserwować (Player Sync): jeśli zmienił nazwę przed trafieniem do rejestru, ta zmiana nie została zapisana.",
         "gear_unavailable": "Niedostępne w Whiteout Stats",
         "hero_gear_unavailable": "Ekwipunek niedostępny w Whiteout Stats",
+        "equipo_title": "EKWIPUNEK GUBERNATORA",
+        "equipo_subtitle": "CHIEF GEAR  •  PRZEWODNIK EKWIPUNKU",
+        "equipo_caption": "🛡️ Ekwipunek gubernatora: **{name}** • [{tag}] {alliance} • {furnace} • FID `{fid}`",
+        "equipo_no_data_t": "Brak ekwipunku gubernatora",
+        "equipo_no_data_x": "Whiteout Stats nie ma jeszcze zeskanowanego ekwipunku gubernatora gracza **{name}** (FID `{fid}`). Nie wymyślam części: spróbuj ponownie za chwilę albo spróbuj innego gracza.",
+        "equipo_no_piece": "Brak danych",
+        "equipo_star_note": "★ = gwiazdki (lewy dolny róg, jak w grze).",
+        "equipo_no_file": "Nie udało się narysować karty ekwipunku (w bocie brakuje ikon). Karta tekstowa powyżej się ukazała.",
         "arena_no_data_t": "Brak danych z areny",
         "arena_no_data_x": "Whiteout Stats nie ma składu areny dla gracza **{name}** (FID `{fid}`). Dzieje się tak, gdy jego skład nie został jeszcze zeskanowany albo gdy gracz go ukrywa. Nie wymyślam bohaterów ani ekwipunku: spróbuj ponownie za chwilę albo spróbuj innego gracza.",
         "arena_fail_t": "Nie udało się utworzyć karty areny",
@@ -307,6 +373,27 @@ I18N = {
         "sim_title_prefix": "Symulator", "sim_weight": "waga",
         "dup_p1": "(gracz 1)", "dup_p2": "(gracz 2)",
         "sim_no_data": "Brak danych: {lista}", "sim_gear_line": "🛡️ Ekwipunek: {gear}",
+        "comparar_title": "Porównanie",
+        "comparar_gear_title": "Ekwipunek gubernatora",
+        "comparar_heroes_title": "Top 3 bohaterów",
+        "comparar_caption": "Porównanie: **{n1}** vs **{n2}**",
+        "comparar_ventaja": "Szacowana przewaga: **{winner}** ({prob} szacowanego prawdopodobieństwa, wynik {sw:.2f} vs {sl:.2f}). SZACUNEK, a nie gwarantowany wynik • Oracle szacuje tak samo: na podstawie zeskanowanych danych, a nie silnika gry",
+        "comparar_fail_t": "Nie udało się utworzyć porównania",
+        "comparar_fail_x": "Whiteout Stats odpowiedziało czymś, czego nie potrafiłem odczytać dla jednego z dwóch graczy. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "comparar_gear_score": "🛡️ Ekwipunek gubernatora",
+        "tophornos_title": "Top pieców — baza bota",
+        "tophornos_list": "🔝 Top {n} według pieca",
+        "tophornos_empty_t": "Brak wczytanych członków",
+        "tophornos_empty_x": "W bazie bota nie ma jeszcze wczytanych członków. Import Player Sync oczekuje (/settings → Player Sync): gdy synchronizacja wczyta członków, ten ranking będzie pochodził stamtąd.",
+        "tophornos_note": "Z lokalnej bazy bota (Player Sync), a nie z Whiteout Stats. Ranking tylko według mocy to /leaderboard.",
+        "prep_battle_f": "⏳ Następna bitwa SvS",
+        "prep_rival_line": "🆚 Rywal: Stan {kid}",
+        "prep_countdown": "⏳ Pozostało: {countdown}",
+        "prep_passed": "⏳ Czas bitwy już minął",
+        "prep_fallback_note": "(data zapisana w bocie, nie z API)",
+        "prep_cd_dhm": "{d} dni, {h} godz. i {m} min",
+        "prep_cd_hm": "{h} godz. i {m} min",
+        "prep_cd_m": "{m} min",
         "sim_desc_mode": "Tryb: {mode}",
         "sim_desc_est": "Szacunek: {winner} wygrałby z szacowanym prawdopodobieństwem **{prob}**.",
         "sim_desc_conf": "Pewność szacunku: {conf} ({n} czynników z danymi po obu stronach).",
@@ -322,9 +409,9 @@ I18N = {
         "what_state": "stan {kid}",
         "what_board_power": "ranking mocy stanu {kid}",
         "what_board_alliance": "ranking sojuszy stanu {kid}",
-        "help_lang_line": "Twój język: **polski** (zmień go komendą /idioma). Tylko dla Ciebie: jest przechowywany w pamięci i znika po ponownym uruchomieniu bota.",
+        "help_lang_line": "Twój język: **polski** (zmień go komendą /idioma). Tylko dla Ciebie: zapisany w bazie bota.",
         "idioma_ok_t": "Język zmieniony",
-        "idioma_ok_x": "Od teraz Twoje karty TKA Oracle będą w języku **{lang_name}**. Tylko dla Ciebie: jest przechowywany w pamięci i znika po ponownym uruchomieniu bota.",
+        "idioma_ok_x": "Od teraz Twoje karty TKA Oracle będą w języku **{lang_name}**. Tylko dla Ciebie: zapisane w bazie bota, więc przetrwają ponowne uruchomienie.",
         "idioma_bad_t": "Nieprawidłowy język",
         "idioma_bad_x": "Wybierz jeden: hiszpański, angielski lub polski.",
     },
@@ -342,13 +429,25 @@ def _t(lang: str, key: str, **kw) -> str:
 # alianzas y héroes nunca se traducen: solo las etiquetas de la tarjeta).
 _TIER_NAME = {
     "es": {"common": "Común", "uncommon": "Poco común", "rare": "Raro",
-           "epic": "Épico", "legendary": "Legendario", "mythic": "Mítico",
+           "epic": "Épico", "epicc1": "Épico C1",
+           "legendary": "Legendario", "legendaryc1": "Legendario C1",
+           "legendaryc2": "Legendario C2", "legendaryc3": "Legendario C3",
+           "legendaryc4": "Legendario C4", "legendaryc5": "Legendario C5",
+           "mythic": "Mítico", "mythicc1": "Mítico C1", "mythicc2": "Mítico C2",
            "exalted": "Exaltado", "legendaryc6": "Legendario C6"},
     "en": {"common": "Common", "uncommon": "Uncommon", "rare": "Rare",
-           "epic": "Epic", "legendary": "Legendary", "mythic": "Mythic",
+           "epic": "Epic", "epicc1": "Epic C1",
+           "legendary": "Legendary", "legendaryc1": "Legendary C1",
+           "legendaryc2": "Legendary C2", "legendaryc3": "Legendary C3",
+           "legendaryc4": "Legendary C4", "legendaryc5": "Legendary C5",
+           "mythic": "Mythic", "mythicc1": "Mythic C1", "mythicc2": "Mythic C2",
            "exalted": "Exalted", "legendaryc6": "Legendary C6"},
     "pl": {"common": "Zwykły", "uncommon": "Niezwykły", "rare": "Rzadki",
-           "epic": "Epicki", "legendary": "Legendarny", "mythic": "Mityczny",
+           "epic": "Epicki", "epicc1": "Epicki C1",
+           "legendary": "Legendarny", "legendaryc1": "Legendarny C1",
+           "legendaryc2": "Legendarny C2", "legendaryc3": "Legendarny C3",
+           "legendaryc4": "Legendarny C4", "legendaryc5": "Legendarny C5",
+           "mythic": "Mityczny", "mythicc1": "Mityczny C1", "mythicc2": "Mityczny C2",
            "exalted": "Wywyższony", "legendaryc6": "Legendarny C6"},
 }
 _CHIEF_LABELS_I18N = {
@@ -387,12 +486,15 @@ HELP_BODY = {
         "Comandos estilo Oracle, con datos públicos de Whiteout Stats. "
         "Todo sale como tarjeta azul hielo de **TKA BOT**.\n\n"
         "• **/jugador** `Zakponeck` — tarjeta de un jugador, con su equipo de gobernador\n"
+        "• **/equipo** `Zakponeck` — tarjeta con IMAGEN del equipo de gobernador de un jugador (Oracle no la tiene)\n"
         "• **/arena** `Bagtur` — Arena Lineup: sus 5 héroes y el equipo de cada uno\n"
         "• **/simular** `Zakponeck` `Bagtur` — simulador de batalla (ESTIMACIÓN, no garantizada)\n"
+        "• **/comparar** `Zakponeck` `Bagtur` — los dos jugadores lado a lado en una imagen (equipo de gobernador y top 3 héroes), con los números reales y una línea de ventaja ESTIMADA (mismo estimador que /simular)\n"
+        "• **/top-hornos** `10` — top jugadores por horno (y luego por poder), de la base local del bot\n"
         "• **/namewatch** `Zakponeck` — historial de cambios de nombre del jugador\n"
         "• **/alianza** `2087` `TKA` — tarjeta de una alianza y su top 10\n"
         "• **/estado** `2087` — resumen del estado y sus tops\n"
-        "• **/prep** `2087` — SvS (el detalle por día necesita Frosty $4/mes)\n"
+        "• **/prep** `2087` — SvS: próxima batalla con cuenta atrás (el detalle por día necesita Frosty $4/mes)\n"
         "• **/find** `Zakponeck` — coordenadas y escudo de un jugador\n"
         "• **/leaderboard** `2087` — top 10 de jugadores por poder\n"
         "• **/top** `2087` — top 10 de alianzas por poder\n"
@@ -407,12 +509,15 @@ HELP_BODY = {
         "Oracle-style commands, with public Whiteout Stats data. "
         "Everything comes out as a blue-ice **TKA BOT** card.\n\n"
         "• **/jugador** `Zakponeck` — a player's card, with their governor gear\n"
+        "• **/equipo** `Zakponeck` — IMAGE card of a player's governor gear (Oracle does not have it)\n"
         "• **/arena** `Bagtur` — Arena Lineup: their 5 heroes and each hero's gear\n"
         "• **/simular** `Zakponeck` `Bagtur` — battle simulator (ESTIMATE, not guaranteed)\n"
+        "• **/comparar** `Zakponeck` `Bagtur` — both players side by side in one image (governor gear and top 3 heroes), with the real numbers and an ESTIMATED advantage line (same estimator as /simular)\n"
+        "• **/top-hornos** `10` — top players by furnace (then by power), from the bot's local database\n"
         "• **/namewatch** `Zakponeck` — a player's name-change history\n"
         "• **/alianza** `2087` `TKA` — an alliance card and its top 10\n"
         "• **/estado** `2087` — state summary and its leaderboards\n"
-        "• **/prep** `2087` — SvS (daily detail needs Frosty $4/month)\n"
+        "• **/prep** `2087` — SvS: next battle with countdown (daily detail needs Frosty $4/month)\n"
         "• **/find** `Zakponeck` — a player's coordinates and shield\n"
         "• **/leaderboard** `2087` — top 10 players by power\n"
         "• **/top** `2087` — top 10 alliances by power\n"
@@ -427,12 +532,15 @@ HELP_BODY = {
         "Komendy w stylu Oracle, z publicznymi danymi Whiteout Stats. "
         "Wszystko wychodzi jako niebiesko-lodowa karta **TKA BOT**.\n\n"
         "• **/jugador** `Zakponeck` — karta gracza, z jego ekwipunkiem gubernatora\n"
+        "• **/equipo** `Zakponeck` — karta ze ZDJĘCIEM ekwipunku gubernatora gracza (Oracle tego nie ma)\n"
         "• **/arena** `Bagtur` — Skład Areny: jego 5 bohaterów i ekwipunek każdego z nich\n"
         "• **/simular** `Zakponeck` `Bagtur` — symulator bitwy (SZACUNEK, bez gwarancji)\n"
+        "• **/comparar** `Zakponeck` `Bagtur` — obaj gracze obok siebie na jednym obrazku (ekwipunek gubernatora i top 3 bohaterów), z prawdziwymi liczbami i linią SZACOWANEJ przewagi (ten sam estymator co /simular)\n"
+        "• **/top-hornos** `10` — najlepsi gracze według pieca (a potem według mocy), z lokalnej bazy bota\n"
         "• **/namewatch** `Zakponeck` — historia zmian nazwy gracza\n"
         "• **/alianza** `2087` `TKA` — karta sojuszu i jego top 10\n"
         "• **/estado** `2087` — podsumowanie stanu i jego rankingi\n"
-        "• **/prep** `2087` — SvS (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
+        "• **/prep** `2087` — SvS: następna bitwa z odliczaniem (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
         "• **/find** `Zakponeck` — współrzędne i tarcza gracza\n"
         "• **/leaderboard** `2087` — top 10 graczy według mocy\n"
         "• **/top** `2087` — top 10 sojuszy według mocy\n"
@@ -896,7 +1004,11 @@ _CHIEF_KEYWORDS = {
 }
 _TIER_ES = {
     "common": "Común", "uncommon": "Poco común", "rare": "Raro",
-    "epic": "Épico", "legendary": "Legendario", "mythic": "Mítico",
+    "epic": "Épico", "epicc1": "Épico C1",
+    "legendary": "Legendario", "legendaryc1": "Legendario C1",
+    "legendaryc2": "Legendario C2", "legendaryc3": "Legendario C3",
+    "legendaryc4": "Legendario C4", "legendaryc5": "Legendario C5",
+    "mythic": "Mítico", "mythicc1": "Mítico C1", "mythicc2": "Mítico C2",
     "exalted": "Exaltado", "legendaryc6": "Legendario C6",
 }
 
@@ -964,6 +1076,9 @@ def _parse_chief_gear(player: dict) -> list:
     def add(slot: str | None, piece: dict | None):
         if not piece:
             return
+        # El hueco se guarda en la pieza: lo necesita el dibujo de la
+        # tarjeta de imagen para elegir el icono (cap, watch...).
+        piece["slot"] = slot
         if slot and slot not in found:
             found[slot] = piece
         elif slot is None:
@@ -1020,6 +1135,518 @@ def _chief_gear_text(player: dict, lang: str = "es") -> str | None:
             bits.append(f"{piece['stars']}★")
         parts.append(" ".join(bits))
     return " • ".join(parts)
+
+
+# --- Tarjeta de imagen del equipo de gobernador (/equipo, /jugador) ---------
+# Oracle NO tiene tarjeta de equipo de gobernador: Brandon pidió que el
+# bot sí la tenga, con la imagen de cada pieza y los datos del jugador.
+# La tarjeta se dibuja con PIL en el mismo estilo de la muestra V3
+# (cabecera azul hielo de TKA BOT, 1200x1600, 6 piezas en 2 filas de 3,
+# estrellas abajo a la izquierda, etiqueta C arriba a la izquierda).
+# Los iconos viven en el repo: assets/chief-gear/ (96 PNG, 14 tiers x 6
+# piezas, recortados de la "Guía de equipos" del juego y de reportes de
+# batalla limpios; ~2,5 MB en total) y el logo en assets/tka-logo-azul.png.
+# El icono ya trae su fondo de casilla; aquí solo se le pone el borde del
+# color del tier, las estrellas y la etiqueta C cuando el icono no la trae
+# ya horneada. Colores de tier según la guía verificada: Poco común verde,
+# Raro azul, Épico morado, Mítico marrón/dorado, Legendario y todos sus
+# C rojo oscuro — EXCEPTO Legendario C6, azul hielo. Una pieza que falte
+# en los datos sale como "Sin datos", nunca con un tier inventado; si no
+# hay equipo escaneado en absoluto, no se genera imagen (None).
+# Talismanes: NO incluidos (Whiteout Stats no da niveles de talismán por
+# jugador, solo un total del estado), a petición de Brandon.
+_CHIEF_GEAR_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "chief-gear")
+_CHIEF_LOGO = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "tka-logo-azul.png")
+# Respaldo para el despliegue por la web de GitHub (que no sube 96
+# archivos sueltos con facilidad): assets/chief-gear.zip con los mismos
+# 96 iconos en su nivel superior. Si la carpeta de iconos falta o está
+# vacía en Render, el render la reconstruye desde este zip (ver
+# _ensure_chief_gear_assets); si tampoco hay zip o está corrupto, la
+# tarjeta se dibuja igual con casillas lisas del color del tier.
+_CHIEF_GEAR_ZIP = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), os.pardir,
+    "assets", "chief-gear.zip")
+_CHIEF_ICON_SUFFIX = {
+    "uncommon": "poco-comun", "rare": "raro", "epic": "epico",
+    "epicc1": "epico-c1", "mythic": "mitico", "mythicc1": "mitico-c1",
+    "mythicc2": "mitico-c2", "legendary": "legendario",
+    "legendaryc1": "legendario-c1", "legendaryc2": "legendario-c2",
+    "legendaryc3": "legendario-c3", "legendaryc4": "legendario-c4",
+    "legendaryc5": "legendario-c5", "legendaryc6": "legendario-c6",
+}
+_TIER_COLOR = {
+    "common": (27, 120, 66), "uncommon": (39, 174, 96),
+    "rare": (46, 134, 193), "epic": (142, 68, 173),
+    "epicc1": (142, 68, 173),
+    "mythic": (183, 134, 11), "mythicc1": (183, 134, 11),
+    "mythicc2": (183, 134, 11),
+    "legendary": (229, 57, 53), "legendaryc1": (229, 57, 53),
+    "legendaryc2": (229, 57, 53), "legendaryc3": (229, 57, 53),
+    "legendaryc4": (229, 57, 53), "legendaryc5": (229, 57, 53),
+    "legendaryc6": (0, 180, 255), "exalted": (212, 175, 55),
+}
+# Orden de la cuadrícula en la tarjeta (como en la "Guía de equipos" del
+# juego y en la muestra V3): fila 1 Casco, Reloj, Pechera; fila 2
+# Pantalón, Anillo, Arma. Distinto del orden canónico de _CHIEF_SLOTS.
+_CHIEF_GRID_ORDER = ("cap", "watch", "coat", "pants", "ring", "weapon")
+# Legendario base): se les dibuja encima. El resto de C-tiers sí la trae.
+_NO_BAKED_C_LABEL = {("weapon", "legendaryc1")}
+_NO_BAKED_C_LABEL |= {(slot, "legendaryc2") for slot in _CHIEF_SLOTS}
+_NO_BAKED_C_LABEL |= {(slot, "legendaryc3") for slot in _CHIEF_SLOTS}
+
+
+def _chief_tier_key(tier) -> str:
+    return str(tier or "").lower().replace(" ", "").replace("_", "").replace("-", "")
+
+
+def _chief_icon_path(slot: str | None, tier) -> str | None:
+    suffix = _CHIEF_ICON_SUFFIX.get(_chief_tier_key(tier))
+    if not slot or not suffix:
+        return None
+    path = os.path.join(_CHIEF_GEAR_DIR, f"{slot}-{suffix}.png")
+    return path if os.path.isfile(path) else None
+
+
+def _ensure_chief_gear_assets() -> bool:
+    """Garantiza la carpeta de iconos antes de dibujar una tarjeta.
+
+    Llamado en tiempo de render (no en import) para no pesar el arranque:
+    si assets/chief-gear/ ya tiene PNGs, no hace nada. Si falta o está
+    vacía y existe assets/chief-gear.zip, lo extrae ahí (el zip lleva
+    los 96 iconos en su nivel superior). Nunca levanta una excepción:
+    si no hay zip, está corrupto o la extracción falla, devuelve False
+    y el render usa casillas lisas del color del tier."""
+    try:
+        if os.path.isdir(_CHIEF_GEAR_DIR) and any(
+                f.endswith(".png")
+                for f in os.listdir(_CHIEF_GEAR_DIR)):
+            return True
+    except Exception:
+        pass
+    if not os.path.isfile(_CHIEF_GEAR_ZIP):
+        return False
+    try:
+        import zipfile
+        os.makedirs(_CHIEF_GEAR_DIR, exist_ok=True)
+        with zipfile.ZipFile(_CHIEF_GEAR_ZIP) as zf:
+            zf.extractall(_CHIEF_GEAR_DIR)
+        return any(f.endswith(".png")
+                   for f in os.listdir(_CHIEF_GEAR_DIR))
+    except Exception:
+        logger.warning(
+            "TKA Oracle: no se pudo extraer assets/chief-gear.zip, "
+            "tarjetas sin iconos")
+        return False
+
+
+def _chief_tier_color(tier) -> tuple:
+    return _TIER_COLOR.get(_chief_tier_key(tier), (120, 120, 120))
+
+
+def _chief_card_font(size: int, bold: bool = False):
+    from PIL import ImageFont
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    for base in ("/usr/share/fonts/truetype/dejavu",
+                 "/usr/share/fonts/truetype/liberation"):
+        path = os.path.join(base, name)
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _chief_card_star(draw, cx: int, cy: int, r: int, fill) -> None:
+    import math
+    pts = []
+    for i in range(10):
+        ang = math.pi / 2 + i * math.pi / 5
+        rr = r if i % 2 == 0 else r * 0.45
+        pts.append((cx + rr * math.cos(ang), cy - rr * math.sin(ang)))
+    draw.polygon(pts, fill=fill, outline=(120, 80, 0))
+
+
+def _chief_card_label(piece: dict, lang: str) -> str:
+    slot = piece.get("slot")
+    labels = _CHIEF_LABELS_I18N.get(lang) or _CHIEF_LABELS_I18N["es"]
+    if slot and slot in labels:
+        return labels[slot]
+    return piece.get("label") or "Pieza"
+
+
+def render_chief_gear_card(pieces: list, player_line: str,
+                           lang: str = "es") -> bytes | None:
+    """Dibuja la tarjeta de imagen del equipo de gobernador (1200x1600 PNG).
+
+    `pieces` es la lista de _parse_chief_gear; `player_line` ya viene
+    armada ("Zakponeck • [TKA] TheKingsAssemble • FC 10 • FID 343700878").
+    Devuelve los bytes del PNG, o None si no hay ninguna pieza (no hay
+    nada que dibujar) o si falta PIL. Nunca inventa piezas ni niveles."""
+    if not pieces:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        logger.warning("TKA Oracle: PIL no disponible, sin tarjeta de imagen")
+        return None
+    _ensure_chief_gear_assets()
+    by_slot = {p.get("slot"): p for p in pieces if p.get("slot")}
+    extra = [p for p in pieces if not p.get("slot")]
+    grid = [by_slot.get(slot) for slot in _CHIEF_GRID_ORDER]
+    # Huecos desconocidos de la API (no son de los 6 canónicos) salen al
+    # final solo si queda hueco libre; si no, se ignoran en la imagen
+    # (el texto de /jugador sí los lista).
+    for i, piece in enumerate(grid):
+        if piece is None and extra:
+            grid[i] = extra.pop(0)
+    if not any(grid):
+        return None
+
+    W, H = 1200, 1600
+    NAVY = (10, 24, 48)
+    PANEL = (220, 233, 247)
+    LIGHT = (200, 220, 245)
+    BLUE = (0, 200, 255)
+    img = Image.new("RGB", (W, H), NAVY)
+    d = ImageDraw.Draw(img, "RGBA")
+
+    # Cabecera
+    if os.path.isfile(_CHIEF_LOGO):
+        try:
+            logo = Image.open(_CHIEF_LOGO).convert("RGBA")
+            logo = logo.resize((140, 140), Image.LANCZOS)
+            img.paste(logo, (55, 28), logo)
+        except Exception:
+            pass
+    d.text((220, 62), _t(lang, "equipo_title"),
+           font=_chief_card_font(54, True), fill="white")
+    d.text((222, 128), _t(lang, "equipo_subtitle"),
+           font=_chief_card_font(30), fill=LIGHT)
+
+    # Línea del jugador (nombre, alianza, horno, FID; nunca se traduce)
+    d.text((60, 225), player_line, font=_chief_card_font(30),
+           fill=(220, 230, 245))
+
+    # Panel de piezas
+    d.rounded_rectangle([40, 285, 1160, 1195], radius=30, fill=PANEL)
+    TILE = 320
+    XS = [70, 440, 810]
+    YS = [325, 755]
+    tiers_seen: list[str] = []
+    for idx, piece in enumerate(grid):
+        col, row = idx % 3, idx // 3
+        x, y = XS[col], YS[row]
+        if piece is None:
+            # Hueco sin datos: casilla gris, sin icono ni tier inventado.
+            d.rounded_rectangle([x, y, x + TILE - 1, y + TILE - 1],
+                                radius=28, fill=(160, 170, 185),
+                                outline=(120, 130, 145), width=5)
+            d.text((x + TILE // 2, y + TILE // 2 - 20),
+                   _t(lang, "equipo_no_piece"),
+                   font=_chief_card_font(34, True), fill=(70, 80, 95),
+                   anchor="ma")
+            cx = x + TILE // 2
+            d.text((cx, y + TILE + 14), _chief_card_label(
+                {"slot": _CHIEF_GRID_ORDER[idx]}, lang),
+                font=_chief_card_font(36, True), fill=NAVY, anchor="ma")
+            d.text((cx, y + TILE + 60), _t(lang, "equipo_no_piece"),
+                   font=_chief_card_font(29), fill=(120, 130, 145),
+                   anchor="ma")
+            continue
+        tier_key = _chief_tier_key(piece.get("tier"))
+        colour = _chief_tier_color(tier_key)
+        if tier_key and tier_key not in tiers_seen:
+            tiers_seen.append(tier_key)
+        icon_path = _chief_icon_path(piece.get("slot"), tier_key)
+        if icon_path:
+            try:
+                icon = Image.open(icon_path).convert("RGBA")
+                icon = icon.resize((TILE, TILE), Image.LANCZOS)
+                mask = Image.new("L", (TILE, TILE), 0)
+                md = ImageDraw.Draw(mask)
+                md.rounded_rectangle([0, 0, TILE - 1, TILE - 1],
+                                     radius=28, fill=255)
+                img.paste(icon, (x, y), mask)
+            except Exception:
+                icon_path = None
+        if not icon_path:
+            # Tier sin icono en el set (p. ej. Común o Exaltado): casilla
+            # lisa del color del tier, sin dibujo inventado.
+            d.rounded_rectangle([x, y, x + TILE - 1, y + TILE - 1],
+                                radius=28, fill=colour)
+        d.rounded_rectangle([x, y, x + TILE - 1, y + TILE - 1], radius=28,
+                            outline=colour, width=7)
+        # Etiqueta C arriba a la izquierda, solo si el icono no la trae.
+        if (piece.get("slot"), tier_key) in _NO_BAKED_C_LABEL:
+            cnum = (tier_key[-1] if len(tier_key) >= 2
+                    and tier_key[-2] == "c" and tier_key[-1].isdigit()
+                    else None)
+            if cnum:
+                d.text((x + 16, y + 8), f"C{cnum}",
+                       font=_chief_card_font(52, True), fill=(255, 200, 0),
+                       stroke_width=2, stroke_fill=(90, 60, 0))
+        # Estrellas abajo a la izquierda, apiladas (como en el juego).
+        stars = piece.get("stars")
+        if isinstance(stars, int):
+            for s in range(max(0, min(3, stars))):
+                _chief_card_star(d, x + 34, y + TILE - 34 - s * 56, 26,
+                                 (255, 200, 0))
+        # Etiquetas debajo de la casilla.
+        cx = x + TILE // 2
+        d.text((cx, y + TILE + 14), _chief_card_label(piece, lang),
+               font=_chief_card_font(36, True), fill=NAVY, anchor="ma")
+        tiers = _TIER_NAME.get(lang) or _TIER_NAME["es"]
+        tier_name = tiers.get(tier_key, str(piece.get("tier") or "—"))
+        level = piece.get("tier_level")
+        sub = f"{tier_name}  •  T{level}" if level is not None else tier_name
+        d.text((cx, y + TILE + 60), sub, font=_chief_card_font(29),
+               fill=colour, anchor="ma")
+
+    # Pie: leyenda de los tiers que salen + nota de estrellas + TKA BOT.
+    fy = 1225
+    d.text((60, fy), _t(lang, "equipo_star_note"),
+           font=_chief_card_font(28), fill=(255, 210, 90))
+    ly = fy + 48
+    tiers = _TIER_NAME.get(lang) or _TIER_NAME["es"]
+    for i, tier_key in enumerate(tiers_seen[:6]):
+        lx = 60 + (i % 3) * 380
+        ly2 = ly + (i // 3) * 48
+        d.rounded_rectangle([lx, ly2, lx + 34, ly2 + 34], radius=7,
+                            fill=_chief_tier_color(tier_key))
+        d.text((lx + 46, ly2 - 2), tiers.get(tier_key, tier_key),
+               font=_chief_card_font(29, True), fill="white")
+    d.text((60, ly + 106), "TKA BOT  •  The Kings Assemble",
+           font=_chief_card_font(30, True), fill=BLUE)
+
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _plain(text: str) -> str:
+    """Texto sin emojis para dibujar con PIL (DejaVu no trae glifos de
+    emoji: ⚡/🔥/🛡️ saldrían como cuadros vacíos). Se queda con letras
+    (incluidos diacríticos polacos), números y puntuación común."""
+    return "".join(
+        ch for ch in str(text)
+        if ch.isalnum() or ch in " •·-–—:/()[]%★.,'"
+    ).strip()
+
+
+def _fit_text(draw, text: str, font, max_w: int) -> str:
+    """Recorta un texto con … para que quepa en max_w píxeles."""
+    text = str(text)
+    if draw.textlength(text, font=font) <= max_w:
+        return text
+    while text and draw.textlength(text + "…", font=font) > max_w:
+        text = text[:-1]
+    return text + "…" if text else text
+
+
+def _comparar_tile(img, draw, x: int, y: int, size: int, piece: dict | None,
+                   lang: str = "es") -> None:
+    """Una casilla pequeña de equipo de gobernador para /comparar (como
+    en render_chief_gear_card, pero de 210 px): icono del tier, borde
+    del color del tier, estrellas y etiqueta C. Sin pieza: casilla gris
+    con "Sin datos", nunca con un tier inventado."""
+    if piece is None:
+        draw.rounded_rectangle([x, y, x + size - 1, y + size - 1],
+                               radius=22, fill=(160, 170, 185),
+                               outline=(120, 130, 145), width=4)
+        draw.text((x + size // 2, y + size // 2 - 16),
+                  _t(lang, "equipo_no_piece"),
+                  font=_chief_card_font(28, True), fill=(70, 80, 95),
+                  anchor="ma")
+        return
+    tier_key = _chief_tier_key(piece.get("tier"))
+    colour = _chief_tier_color(tier_key)
+    icon_path = _chief_icon_path(piece.get("slot"), tier_key)
+    if icon_path:
+        try:
+            from PIL import Image, ImageDraw
+            icon = Image.open(icon_path).convert("RGBA")
+            icon = icon.resize((size, size), Image.LANCZOS)
+            mask = Image.new("L", (size, size), 0)
+            md = ImageDraw.Draw(mask)
+            md.rounded_rectangle([0, 0, size - 1, size - 1], radius=22, fill=255)
+            img.paste(icon, (x, y), mask)
+        except Exception:
+            icon_path = None
+    if not icon_path:
+        # Tier sin icono en el set (Común, Exaltado): casilla lisa del
+        # color del tier, sin dibujo inventado.
+        draw.rounded_rectangle([x, y, x + size - 1, y + size - 1],
+                               radius=22, fill=colour)
+    draw.rounded_rectangle([x, y, x + size - 1, y + size - 1], radius=22,
+                           outline=colour, width=5)
+    if (piece.get("slot"), tier_key) in _NO_BAKED_C_LABEL:
+        cnum = (tier_key[-1] if len(tier_key) >= 2
+                and tier_key[-2] == "c" and tier_key[-1].isdigit()
+                else None)
+        if cnum:
+            draw.text((x + 12, y + 6), f"C{cnum}",
+                      font=_chief_card_font(36, True), fill=(255, 200, 0),
+                      stroke_width=2, stroke_fill=(90, 60, 0))
+    stars = piece.get("stars")
+    if isinstance(stars, int):
+        for s in range(max(0, min(3, stars))):
+            _chief_card_star(draw, x + 26, y + size - 26 - s * 42, 19,
+                             (255, 200, 0))
+
+
+def _comparar_side_lines(player: dict) -> tuple[str, str]:
+    """Nombre y línea de alianza de un lado de la comparación.
+    Nombres, alianzas y números nunca se traducen."""
+    alliance = player.get("alliance") or {}
+    name = str(player.get("nick_name", "Jugador"))
+    tag = alliance.get("abbr", "—")
+    aname = alliance.get("name", "")
+    return name, f"[{tag}] {aname}".strip()
+
+
+def render_comparar_card(p1: dict, p2: dict, lang: str = "es") -> bytes | None:
+    """Imagen de comparación lado a lado (1600x1600 PNG), estilo reporte
+    de batalla: cada lado con nombre, alianza, horno, poder y kills,
+    sus 6 piezas de equipo de gobernador en casillas pequeñas y su top
+    3 de héroes (nombre, nivel, estrellas).
+
+    SOLO datos reales: la imagen nunca dice quién gana ni estima nada.
+    La ventaja estimada va solo en el texto del comando /comparar (mismo
+    estimador que /simular). Un lado sin equipo o sin héroes sale como
+    "Sin datos" en esa sección, nunca inventado. Devuelve los bytes del
+    PNG, o None si falta PIL."""
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        logger.warning("TKA Oracle: PIL no disponible, sin tarjeta de comparación")
+        return None
+    _ensure_chief_gear_assets()
+
+    W, H = 1600, 1600
+    NAVY = (10, 24, 48)
+    LIGHT = (200, 220, 245)
+    BLUE = (0, 200, 255)
+    img = Image.new("RGB", (W, H), NAVY)
+    d = ImageDraw.Draw(img, "RGBA")
+
+    # Cabecera
+    if os.path.isfile(_CHIEF_LOGO):
+        try:
+            logo = Image.open(_CHIEF_LOGO).convert("RGBA")
+            logo = logo.resize((140, 140), Image.LANCZOS)
+            img.paste(logo, (55, 28), logo)
+        except Exception:
+            pass
+    d.text((220, 62), _t(lang, "comparar_title").upper(),
+           font=_chief_card_font(54, True), fill="white")
+    d.text((222, 128), "TKA BOT  •  The Kings Assemble",
+           font=_chief_card_font(30), fill=LIGHT)
+
+    # "VS" en el centro + línea divisoria entre los dos lados.
+    d.ellipse([745, 220, 855, 330], fill=BLUE)
+    d.text((800, 275), "VS", font=_chief_card_font(56, True),
+           fill="white", anchor="mm")
+    d.line([(800, 380), (800, 1480)], fill=(40, 60, 90), width=3)
+
+    tiers = _TIER_NAME.get(lang) or _TIER_NAME["es"]
+    for side, player, x0, anchor in ((0, p1, 60, "la"), (1, p2, 1540, "ra")):
+        name, alliance_line = _comparar_side_lines(player)
+        name = _fit_text(d, name, _chief_card_font(46, True), 690)
+        d.text((x0, 215), name, font=_chief_card_font(46, True),
+               fill="white", anchor=anchor)
+        d.text((x0, 278), _fit_text(d, alliance_line, _chief_card_font(30), 690),
+               font=_chief_card_font(30), fill=LIGHT, anchor=anchor)
+        stats = (
+            f"{_plain(_t(lang, 'f_power'))} {_power(player.get('power'))}  •  "
+            f"{_furnace(player.get('furnace_level'))}  •  "
+            f"{_plain(_t(lang, 'f_kills'))} {_num(player.get('kills'))}"
+        )
+        d.text((x0, 322), _fit_text(d, stats, _chief_card_font(30), 690),
+               font=_chief_card_font(30), fill=(220, 230, 245), anchor=anchor)
+
+        # Equipo de gobernador: 6 casillas en 2 filas de 3.
+        gx = 60 if side == 0 else 830
+        d.text((gx, 400), _plain(_t(lang, "comparar_gear_title")),
+               font=_chief_card_font(34, True), fill="white")
+        pieces = _parse_chief_gear(player)
+        by_slot = {p.get("slot"): p for p in pieces if p.get("slot")}
+        grid = [by_slot.get(slot) for slot in _CHIEF_GRID_ORDER]
+        TILE = 210
+        for idx, piece in enumerate(grid):
+            tx = gx + (idx % 3) * (TILE + 20)
+            ty = 450 + (idx // 3) * 290
+            _comparar_tile(img, d, tx, ty, TILE, piece, lang)
+            slot = _CHIEF_GRID_ORDER[idx]
+            cx = tx + TILE // 2
+            d.text((cx, ty + TILE + 10), _chief_card_label(
+                {"slot": slot}, lang),
+                font=_chief_card_font(26, True), fill="white", anchor="ma")
+            if piece is None:
+                sub = _t(lang, "equipo_no_piece")
+                colour = (160, 170, 185)
+            else:
+                tier_key = _chief_tier_key(piece.get("tier"))
+                colour = _chief_tier_color(tier_key)
+                tier_name = tiers.get(tier_key, str(piece.get("tier") or "—"))
+                level = piece.get("tier_level")
+                sub = f"{tier_name}  •  T{level}" if level is not None else tier_name
+            d.text((cx, ty + TILE + 42), _fit_text(
+                d, sub, _chief_card_font(23), TILE),
+                font=_chief_card_font(23), fill=colour, anchor="ma")
+
+        # Top 3 héroes: por nivel y luego por estrellas.
+        heroes = _parse_heroes(player)
+        heroes.sort(key=lambda h: (_digits_int(h.get("level")) or 0,
+                                   _digits_int(h.get("stars")) or 0),
+                    reverse=True)
+        d.text((gx, 1070), _plain(_t(lang, "comparar_heroes_title")),
+               font=_chief_card_font(34, True), fill="white")
+        if not heroes:
+            d.text((gx, 1125), _t(lang, "equipo_no_piece"),
+                   font=_chief_card_font(30), fill=(160, 170, 185))
+        for i, hero in enumerate(heroes[:3]):
+            level = hero.get("level", "—")
+            stars = _digits_int(hero.get("stars"))
+            line = f"{i + 1}. {hero['name']} — {_t(lang, 'lvl_abbr')} {level}"
+            if stars is not None:
+                line += f" • {stars}★"
+            d.text((gx, 1125 + i * 55), _fit_text(
+                d, _plain(line), _chief_card_font(30), 700),
+                font=_chief_card_font(30), fill=(220, 230, 245))
+
+    d.text((60, 1510), "TKA BOT  •  The Kings Assemble",
+           font=_chief_card_font(30, True), fill=BLUE)
+
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _gear_player_line(p: dict, fid: int) -> str:
+    """Línea del jugador para la tarjeta de imagen y el pie:
+    "Zakponeck • [TKA] TheKingsAssemble • FC 10 • FID 343700878".
+    Nombre, alianza y números nunca se traducen."""
+    alliance = p.get("alliance") or {}
+    tag = alliance.get("abbr", "—")
+    name = alliance.get("name", "")
+    line = f"{p.get('nick_name', 'Jugador')} • [{tag}] {name}".strip()
+    return f"{line} • {_furnace(p.get('furnace_level'))} • FID {p.get('fid', fid)}"
+
+
+def _gear_caption_args(p: dict, fid: int) -> dict:
+    alliance = p.get("alliance") or {}
+    return {"name": p.get("nick_name", "Jugador"),
+            "tag": alliance.get("abbr", "—"),
+            "alliance": alliance.get("name", ""),
+            "furnace": _furnace(p.get("furnace_level")),
+            "fid": p.get("fid", fid)}
 
 
 def _troop_total(player: dict) -> int | None:
@@ -1257,6 +1884,26 @@ def _local_total_members() -> int:
         return 0
 
 
+def _top_furnaces(limit: int = 10):
+    """Top jugadores por horno y luego por poder, de db/users.sqlite.
+
+    Devuelve [(fid, nickname, kid, alliance, power, furnace_lv)].
+    `furnace_lv` es el nivel crudo de la API (80 = FC 10, lo que
+    format_furnace_level muestra como "FC 10"). Si la DB no existe o
+    está vacía, devuelve []: el comando lo dice, nunca inventa
+    jugadores. NO toca la API: funciona con los 131 miembros
+    recuperados por Player Sync aunque Whiteout Stats no responda."""
+    try:
+        with closing(sqlite3.connect("db/users.sqlite", timeout=30.0)) as conn:
+            return conn.execute(
+                "SELECT fid, nickname, kid, alliance, power, furnace_lv "
+                "FROM users ORDER BY furnace_lv DESC, power DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+    except sqlite3.Error:
+        return []
+
+
 def _local_nickname(fid: int):
     """Nombre actual de un jugador según db/users.sqlite, o None."""
     try:
@@ -1290,6 +1937,156 @@ def _name_history(fid: int, limit: int = 10):
         return []
 
 
+# Idioma por usuario: misma DB que usa /jugador para resolver nombres
+# (db/users.sqlite), tabla tka_user_lang (user_id INTEGER PRIMARY KEY,
+# lang TEXT). La crea /idioma al guardar; _lang la lee al arrancar.
+_USER_LANG_DB = "db/users.sqlite"
+
+
+# --- Cuenta atrás SvS para /prep -------------------------------------------
+# FALLBACK de la próxima batalla (dato conocido el 1 dic 2026, NO de la
+# API): TKA (estado 2087) vs S2162, sábado 5 dic 2026, 04:00 CST
+# (10:00 UTC), temporada 47. /prep usa el rival y la fecha de la
+# respuesta de Whiteout Stats cuando vienen; cuando no vienen, muestra
+# este fallback y lo marca como tal en la tarjeta. Si cambia el
+# calendario SvS hay que actualizarlo aquí.
+_SVS_FALLBACK_OPPONENT = 2162
+_SVS_FALLBACK_SEASON = 47
+_SVS_FALLBACK_BATTLE = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
+# Claves plausibles de la respuesta SvS (la API no documenta el formato
+# del horario): se buscan en el objeto svs, en el de scores y en
+# subobjetos next_battle/schedule/battle.
+_SVS_BATTLE_TIME_KEYS = (
+    "battle_at", "battle_time", "battle_date", "fight_at", "fight_date",
+    "start_time", "starts_at", "scheduled_at", "event_date",
+    "next_battle_at", "date", "time",
+)
+_SVS_OPPONENT_KEYS = (
+    "opponent_kid", "opponent", "opponent_state", "opponent_state_id",
+    "rival_kid", "rival", "enemy_kid",
+)
+_WEEKDAYS = {
+    "es": ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"),
+    "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+    "pl": ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"),
+}
+_MONTHS = {
+    "es": ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"),
+    "en": ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
+    "pl": ("sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"),
+}
+
+
+def _parse_svs_time(value):
+    """ISO 8601 / epoch (s o ms) / 'YYYY-MM-DD HH:MM' -> datetime UTC o None.
+    Sin zona horaria se asume UTC. Nunca levanta."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            ts = float(value)
+            if ts > 1e12:  # milisegundos
+                ts /= 1000.0
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            return None
+    if isinstance(value, dict):
+        for key in _SVS_BATTLE_TIME_KEYS:
+            got = _parse_svs_time(value.get(key))
+            if got is not None:
+                return got
+        for nested in value.values():
+            if isinstance(nested, dict):
+                got = _parse_svs_time(nested)
+                if got is not None:
+                    return got
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            iso = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            pass
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+    return None
+
+
+def _svs_battle_info(svs: dict, data: dict | None = None):
+    """(rival:int|None, batalla:datetime UTC|None) de la respuesta SvS.
+    Busca en svs, en data y en subobjetos next_battle/schedule/battle.
+    Nunca levanta; lo que no venga es None y /prep usa el fallback."""
+    opponent = None
+    battle = None
+    sources = [svs]
+    if isinstance(data, dict):
+        sources.append(data)
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        if opponent is None:
+            for key in _SVS_OPPONENT_KEYS:
+                got = _digits_int(src.get(key))
+                if got is not None:
+                    opponent = got
+                    break
+        if battle is None:
+            for key in _SVS_BATTLE_TIME_KEYS:
+                battle = _parse_svs_time(src.get(key))
+                if battle is not None:
+                    break
+        if battle is None:
+            for key in ("next_battle", "schedule", "battle", "upcoming", "event"):
+                battle = _parse_svs_time(src.get(key))
+                if battle is not None:
+                    break
+        if opponent is not None and battle is not None:
+            break
+    return opponent, battle
+
+
+def _format_battle_time(battle_utc, lang: str = "es") -> str:
+    """'sábado, 5 dic 2026, 04:00 CST (10:00 UTC)'. La hora de México es
+    UTC-6 todo el año desde que se abolió el horario de verano (2022),
+    así que la conversión es un -6 h fijo."""
+    cst = battle_utc - timedelta(hours=6)
+    wd = (_WEEKDAYS.get(lang) or _WEEKDAYS["es"])[battle_utc.weekday()]
+    mo = (_MONTHS.get(lang) or _MONTHS["es"])[battle_utc.month - 1]
+    return (f"{wd}, {battle_utc.day} {mo} {battle_utc.year}, "
+            f"{cst.hour:02d}:{cst.minute:02d} CST "
+            f"({battle_utc.hour:02d}:{battle_utc.minute:02d} UTC)")
+
+
+def _svs_countdown_text(battle_utc, lang: str = "es", now=None) -> str:
+    """'⏳ Faltan: 3 días, 5 h y 30 min' (o la línea de 'ya pasó').
+    `now` solo existe para las pruebas; en vivo es ahora (UTC)."""
+    now = now or datetime.now(timezone.utc)
+    secs = (battle_utc - now).total_seconds()
+    if secs <= 0:
+        return _t(lang, "prep_passed")
+    days = int(secs // 86400)
+    hours = int((secs % 86400) // 3600)
+    mins = int((secs % 3600) // 60)
+    if days > 0:
+        cd = _t(lang, "prep_cd_dhm", d=days, h=hours, m=mins)
+    elif hours > 0:
+        cd = _t(lang, "prep_cd_hm", h=hours, m=mins)
+    else:
+        cd = _t(lang, "prep_cd_m", m=max(mins, 1))
+    return _t(lang, "prep_countdown", countdown=cd)
+
+
 # --- Cog ----------------------------------------------------------------------
 
 
@@ -1302,9 +2099,53 @@ class TkaOracle(commands.Cog):
         self._cache: dict[str, tuple[float, int, dict | list | None]] = {}
         self._lock = asyncio.Lock()
         self._last_call = 0.0
-        # Idioma por usuario (user_id -> "es"/"en"/"pl"), SOLO en memoria:
-        # se pierde al reiniciar el bot, igual que /mi-idioma de VoxBot.
+        # Idioma por usuario (user_id -> "es"/"en"/"pl"). El dict es solo
+        # caché en memoria; la fuente es la tabla tka_user_lang de
+        # db/users.sqlite, así el idioma sobrevive a reinicios y a
+        # restauraciones de respaldo. Un despliegue nuevo de Render
+        # borra la DB entera, así que ahí se pierde igual (como todo).
         self._user_lang: dict[int, str] = {}
+        self._langs_loaded = False
+        self._load_user_langs_once()
+
+    def _load_user_langs_once(self) -> None:
+        """Lee tka_user_lang a la caché (una vez por instancia). Si la DB
+        no existe todavía (bot recién instalado, DB borrada por un
+        despliegue), no pasa nada: se reintenta en la próxima llamada
+        a _lang(), por si la DB aparece después."""
+        if self._langs_loaded:
+            return
+        if not os.path.isfile(_USER_LANG_DB):
+            return
+        try:
+            with closing(sqlite3.connect(_USER_LANG_DB, timeout=30.0)) as conn:
+                rows = conn.execute(
+                    "SELECT user_id, lang FROM tka_user_lang").fetchall()
+            for uid, lang in rows:
+                if lang in LANGS:
+                    self._user_lang[int(uid)] = lang
+        except sqlite3.Error:
+            # Sin tabla (DB vieja) o DB ilegible: la memoria sigue valiendo.
+            pass
+        self._langs_loaded = True
+
+    def _save_user_lang(self, uid: int, lang: str) -> None:
+        """Guarda el idioma en tka_user_lang (crea la tabla si falta).
+        Nunca levanta una excepción: si la DB no se puede escribir, el
+        idioma queda solo en la caché de memoria de esta sesión."""
+        try:
+            os.makedirs(os.path.dirname(_USER_LANG_DB) or ".", exist_ok=True)
+            with closing(sqlite3.connect(_USER_LANG_DB, timeout=30.0)) as conn:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS tka_user_lang ("
+                    "user_id INTEGER PRIMARY KEY, lang TEXT NOT NULL)")
+                conn.execute(
+                    "INSERT OR REPLACE INTO tka_user_lang (user_id, lang)"
+                    " VALUES (?, ?)", (int(uid), lang))
+                conn.commit()
+        except (sqlite3.Error, OSError) as exc:
+            logger.warning(
+                "TKA Oracle: no se pudo guardar /idioma en la DB: %s", exc)
 
     def _lang(self, interaction) -> str:
         """Idioma del usuario que pidió el comando; español por defecto.
@@ -1313,6 +2154,7 @@ class TkaOracle(commands.Cog):
         uid = getattr(user, "id", None) if user is not None else None
         if uid is None:
             return "es"
+        self._load_user_langs_once()
         return self._user_lang.get(uid, "es")
 
     def _lang_name(self, interaction) -> str:
@@ -1419,6 +2261,20 @@ class TkaOracle(commands.Cog):
         except Exception as exc:  # interacción expirada, canal borrado, etc.
             logger.warning("TKA Oracle: no se pudo responder la interacción: %s", exc)
 
+    async def _send_file(self, interaction: discord.Interaction,
+                         png: bytes, filename: str, content: str):
+        """Manda un PNG como archivo adjunto (la tarjeta de imagen del
+        equipo). Best-effort: si falla, solo queda registrado."""
+        try:
+            import io
+            file = discord.File(io.BytesIO(png), filename=filename)
+            if interaction.response.is_done():
+                await interaction.followup.send(file=file, content=content)
+            else:
+                await interaction.response.send_message(file=file, content=content)
+        except Exception as exc:
+            logger.warning("TKA Oracle: no se pudo mandar la imagen: %s", exc)
+
     async def _resolve_fid(self, texto: str, lang: str = "es"):
         """'123456' -> (FID, None, None); un nombre -> (FID, None, nota).
 
@@ -1446,6 +2302,20 @@ class TkaOracle(commands.Cog):
             return int(matches[0][0]), None, None
         lista = "\n".join(f"• {name} — FID `{fid}`" for fid, name, *_ in matches)
         return None, _t(lang, "resolve_several", lista=lista), None
+
+    async def _player_for_gear(self, interaction, jugador: str, lang: str = "es"):
+        """Resuelve nombre/FID y pide base + chief_gear para /equipo.
+        Devuelve (player, fid, nota_duplicado, error_embed)."""
+        fid, error, note = await self._resolve_fid(jugador, lang)
+        if error:
+            return None, None, None, _error_embed(
+                _t(lang, "err_not_found_t"), error, lang)
+        status, data = await self._get(
+            f"/players/{fid}", {"include": "base,chief_gear"})
+        if status != 200 or not isinstance(data, dict):
+            return None, None, None, self._api_error(
+                status, _t(lang, "what_player", fid=fid), lang)
+        return data.get("player", data), fid, note, None
 
     # -- /jugador --
 
@@ -1504,6 +2374,22 @@ class TkaOracle(commands.Cog):
             embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
         embed.set_footer(text=_t(lang, "footer_card"))
         await self._send(interaction, embed)
+        # La tarjeta de imagen del equipo (misma consulta, sin pedir
+        # nada más): Oracle no la tiene, el TKA bot sí. Si no hay equipo
+        # escaneado, no se manda imagen (el campo de texto ya lo dijo).
+        pieces = _parse_chief_gear(p)
+        if pieces:
+            try:
+                png = await asyncio.to_thread(
+                    render_chief_gear_card, pieces,
+                    _gear_player_line(p, fid), lang)
+            except Exception as exc:
+                logger.warning("TKA Oracle: no se pudo dibujar el equipo: %s", exc)
+                png = None
+            if png:
+                await self._send_file(
+                    interaction, png, f"equipo-{fid}.png",
+                    _t(lang, "equipo_caption", **_gear_caption_args(p, fid)))
 
     @jugador.autocomplete("jugador")
     async def _jugador_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -1517,6 +2403,50 @@ class TkaOracle(commands.Cog):
             ]
         except Exception:
             return []
+
+    # -- /equipo (tarjeta con imagen del equipo de gobernador) --
+    # Oracle NO tiene esto: solo muestra héroes y su equipo. Aquí el bot
+    # dibuja la tarjeta de imagen con las 6 piezas reales de cada jugador
+    # (tier, estrellas y nivel T de Whiteout Stats, nunca inventados).
+
+    @app_commands.command(name="equipo", description="Tarjeta con imagen del equipo de gobernador de un jugador (Oracle no la tiene).")
+    @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply
+    async def equipo(self, interaction: discord.Interaction, jugador: str):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        p, fid, note, err = await self._player_for_gear(interaction, jugador, lang)
+        if err:
+            await self._send(interaction, err)
+            return
+        pieces = _parse_chief_gear(p)
+        if not pieces:
+            await self._send(interaction, _error_embed(
+                _t(lang, "equipo_no_data_t"),
+                _t(lang, "equipo_no_data_x",
+                   name=p.get("nick_name", "Jugador"), fid=p.get("fid", fid)),
+                lang))
+            return
+        try:
+            png = await asyncio.to_thread(
+                render_chief_gear_card, pieces,
+                _gear_player_line(p, fid), lang)
+        except Exception as exc:
+            logger.warning("TKA Oracle: no se pudo dibujar el equipo: %s", exc)
+            png = None
+        if not png:
+            await self._send(interaction, _error_embed(
+                _t(lang, "equipo_no_data_t"),
+                _t(lang, "equipo_no_file"), lang))
+            return
+        caption = _t(lang, "equipo_caption", **_gear_caption_args(p, fid))
+        if note:
+            caption = f"{caption}\n{note}"
+        await self._send_file(interaction, png, f"equipo-{fid}.png", caption)
+
+    @equipo.autocomplete("jugador")
+    async def _equipo_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
 
     # -- /alianza --
 
@@ -1659,6 +2589,25 @@ class TkaOracle(commands.Cog):
         _field(embed, "🆚 Rival", svs.get("opponent_kid", svs.get("opponent", "—")))
         _field(embed, "📅 Temporada", svs.get("season", "—"))
         _field(embed, "📌 Etapa", svs.get("stage", "—"))
+        # Cuenta atrás de la próxima batalla: rival y fecha de la API
+        # cuando vienen; si no, el fallback guardado (S2162, 5 dic 2026,
+        # temporada 47), marcado como tal en la tarjeta.
+        lang = self._lang(interaction)
+        opp, battle = _svs_battle_info(svs, data)
+        from_fallback = opp is None or battle is None
+        if opp is None:
+            opp = _SVS_FALLBACK_OPPONENT
+        if battle is None:
+            battle = _SVS_FALLBACK_BATTLE
+        lines = [
+            _t(lang, "prep_rival_line", kid=opp),
+            f"📅 {_format_battle_time(battle, lang)}",
+            _svs_countdown_text(battle, lang),
+        ]
+        if from_fallback:
+            lines.append(_t(lang, "prep_fallback_note"))
+        embed.add_field(name=_t(lang, "prep_battle_f"),
+                        value="\n".join(lines), inline=False)
         if scores_status == 403:
             embed.add_field(
                 name="📊 Puntos por día",
@@ -1778,6 +2727,52 @@ class TkaOracle(commands.Cog):
                 ),
                 inline=False,
             )
+        await self._send(interaction, embed)
+
+    # -- /top-hornos --
+    # Top por HORNO (y luego por poder) de la base LOCAL del bot
+    # (db/users.sqlite, misma fuente que usa /jugador para resolver
+    # nombres): NO toca la API, así que funciona con los 131 miembros
+    # recuperados aunque Whiteout Stats no responda. El ranking solo
+    # por poder ya existe y es /leaderboard: aquí NO se agrega un
+    # /top-poder. Si la base está vacía, se dice claro (falta el
+    # import de Player Sync), nunca se inventan jugadores.
+
+    @app_commands.command(name="top-hornos", description="Top jugadores por horno (y luego por poder), de la base local del bot.")
+    @app_commands.describe(limite="Cuántos jugadores mostrar (por defecto 10, máximo 25)")
+    @_always_reply
+    async def top_hornos(self, interaction: discord.Interaction, limite: int = 10):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        n = max(1, min(25, limite or 10))
+        rows = await asyncio.to_thread(_top_furnaces, n)
+        if not rows:
+            await self._send(interaction, _error_embed(
+                _t(lang, "tophornos_empty_t"),
+                _t(lang, "tophornos_empty_x"),
+                lang,
+            ))
+            return
+        mapping = await asyncio.to_thread(_alliance_map)
+        lineas = []
+        for i, (fid, name, kid, alliance, power, furnace_lv) in enumerate(rows):
+            tag = _alliance_tag(alliance, mapping)
+            furnace = _furnace(furnace_lv) if _int0(furnace_lv) else "—"
+            lineas.append(
+                f"{i + 1}. **{name}** — [{tag}] • {furnace} • {_power(power)}"
+            )
+        embed = _card(_t(lang, "tophornos_title"), lang=lang)
+        embed.add_field(
+            name=_t(lang, "tophornos_list", n=len(rows)),
+            value="\n".join(lineas),
+            inline=False,
+        )
+        embed.add_field(
+            name="ℹ️",
+            value=_t(lang, "tophornos_note"),
+            inline=False,
+        )
+        embed.set_footer(text=_t(lang, "footer_card"))
         await self._send(interaction, embed)
 
     # -- /pulse --
@@ -2098,6 +3093,128 @@ class TkaOracle(commands.Cog):
     async def _simular_autocomplete2(self, interaction: discord.Interaction, current: str):
         return await self._jugador_autocomplete(interaction, current)
 
+    # -- /comparar --
+    # Comparación lado a lado estilo reporte de batalla (como las
+    # capturas de Brandon: Zakponeck vs STEVE, Lord Stachu vs Slayer).
+    # La IMAGEN solo muestra datos reales (nombre, alianza, horno,
+    # poder, kills, 6 piezas de equipo de gobernador y top 3 héroes
+    # de cada lado): nunca dice quién gana. La VENTAJA va solo en el
+    # texto, con el MISMO estimador transparente de /simular (sin
+    # inventar una fórmula nueva): poder, héroes, horno, equipo de
+    # gobernador y tropas si las hay, con la misma logística limitada
+    # a 5%-95% y marcada como ESTIMACIÓN. Un lado sin equipo o sin
+    # héroes sale como "Sin datos", nunca inventado.
+
+    @app_commands.command(name="comparar", description="Comparación lado a lado de dos jugadores: imagen con equipo y top 3 héroes, números reales y ventaja estimada.")
+    @app_commands.describe(
+        jugador1="Nombre (si está en TKA/ZUO/tka) o FID del primer jugador",
+        jugador2="Nombre (si está en TKA/ZUO/tka) o FID del segundo jugador",
+    )
+    @_always_reply
+    async def comparar(self, interaction: discord.Interaction, jugador1: str, jugador2: str):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        try:
+            fid1, err1, note1 = await self._resolve_fid(jugador1, lang)
+            if err1:
+                await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), err1, lang))
+                return
+            fid2, err2, note2 = await self._resolve_fid(jugador2, lang)
+            if err2:
+                await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), err2, lang))
+                return
+            if fid1 == fid2:
+                await self._send(interaction, _error_embed(
+                    _t(lang, "sim_same_t"),
+                    _t(lang, "sim_same_x"),
+                    lang,
+                ))
+                return
+            # Las dos consultas en paralelo, como /simular.
+            (st1, d1), (st2, d2) = await asyncio.gather(
+                self._get(f"/players/{fid1}", {"include": "base,heroes,chief_gear"}),
+                self._get(f"/players/{fid2}", {"include": "base,heroes,chief_gear"}),
+            )
+            if st1 != 200 or not isinstance(d1, dict):
+                await self._send(interaction, self._api_error(
+                    st1, _t(lang, "what_player", fid=fid1), lang))
+                return
+            if st2 != 200 or not isinstance(d2, dict):
+                await self._send(interaction, self._api_error(
+                    st2, _t(lang, "what_player", fid=fid2), lang))
+                return
+            p1 = d1.get("player", d1) if isinstance(d1.get("player"), dict) else d1
+            p2 = d2.get("player", d2) if isinstance(d2.get("player"), dict) else d2
+            n1 = p1.get("nick_name", "Jugador 1")
+            n2 = p2.get("nick_name", "Jugador 2")
+
+            # Ventaja: EL MISMO estimador de /simular, modo jugador
+            # (poder, héroes, horno, equipo de gobernador, tropas si
+            # las hay). Solo texto: la imagen no lleva ganador.
+            s1 = _score_player(p1, d1, "jugador", None, lang)
+            s2 = _score_player(p2, d2, "jugador", None, lang)
+            prob1 = _win_probability(s1["total"], s2["total"])
+            ganador = n1 if prob1 >= 0.5 else n2
+            prob_g = max(prob1, 1 - prob1)
+            sw, sl = (s1["total"], s2["total"]) if prob1 >= 0.5 else (s2["total"], s1["total"])
+            conf = _confidence(min(len(s1["factors"]), len(s2["factors"])), lang)
+
+            embed = _card(f"{_t(lang, 'comparar_title')} — {n1} vs {n2}", lang=lang)
+            embed.description = (
+                f"**{_t(lang, 'comparar_ventaja', winner=ganador, prob=f'{prob_g:.0%}', sw=sw, sl=sl)}**\n"
+                f"**{_t(lang, 'sim_desc_conf', conf=conf, n=min(len(s1['factors']), len(s2['factors'])))}**"
+            )
+
+            def _gear_score_text(player):
+                score, detail = _chief_gear_score(player, lang)
+                if score is None:
+                    return _t(lang, "no_data")
+                return f"{score:.2f} ({detail})"
+
+            _field(embed, _t(lang, "f_power"),
+                   f"{n1}: {_power(p1.get('power'))}\n{n2}: {_power(p2.get('power'))}")
+            _field(embed, _t(lang, "f_furnace"),
+                   f"{n1}: {_furnace(p1.get('furnace_level'))}\n{n2}: {_furnace(p2.get('furnace_level'))}")
+            _field(embed, _t(lang, "f_kills"),
+                   f"{n1}: {_num(p1.get('kills'))}\n{n2}: {_num(p2.get('kills'))}")
+            embed.add_field(
+                name=_t(lang, "comparar_gear_score"),
+                value=f"{n1}: {_gear_score_text(p1)}\n{n2}: {_gear_score_text(p2)}",
+                inline=False,
+            )
+            embed.set_footer(text=_t(lang, "footer_card"))
+            if note1:
+                embed.add_field(name=f"{_t(lang, 'f_dup')} {_t(lang, 'dup_p1')}", value=note1, inline=False)
+            if note2:
+                embed.add_field(name=f"{_t(lang, 'f_dup')} {_t(lang, 'dup_p2')}", value=note2, inline=False)
+            await self._send(interaction, embed)
+
+            # La imagen, con solo datos reales (sin ganador).
+            try:
+                png = await asyncio.to_thread(render_comparar_card, p1, p2, lang)
+            except Exception as exc:
+                logger.warning("TKA Oracle: no se pudo dibujar la comparación: %s", exc)
+                png = None
+            if png:
+                await self._send_file(
+                    interaction, png, f"comparar-{fid1}-{fid2}.png",
+                    _t(lang, "comparar_caption", n1=n1, n2=n2))
+        except Exception as exc:  # nunca dejar un defer sin respuesta
+            logger.exception("TKA Oracle: /comparar %s vs %s falló: %s", jugador1, jugador2, exc)
+            await self._send(interaction, _error_embed(
+                _t(lang, "comparar_fail_t"),
+                _t(lang, "comparar_fail_x"),
+                lang,
+            ))
+
+    @comparar.autocomplete("jugador1")
+    async def _comparar_autocomplete1(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    @comparar.autocomplete("jugador2")
+    async def _comparar_autocomplete2(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
     # -- /namewatch --
 
     @app_commands.command(name="namewatch", description="Historial de cambios de nombre de un jugador, según lo registrado por el bot.")
@@ -2195,9 +3312,12 @@ class TkaOracle(commands.Cog):
         user = getattr(interaction, "user", None)
         uid = getattr(user, "id", None) if user is not None else None
         if uid is not None:
-            # SOLO en memoria: se pierde al reiniciar el bot, como
-            # /mi-idioma de VoxBot. No se guarda en ninguna base de datos.
+            # Caché en memoria + persistente en db/users.sqlite
+            # (tabla tka_user_lang): sobrevive a reinicios y a
+            # restauraciones de respaldo; un despliegue nuevo de Render
+            # borra la DB entera, así que ahí se pierde igual.
             self._user_lang[uid] = idioma
+            self._save_user_lang(uid, idioma)
         lang_name = LANG_DISPLAY.get(idioma, LANG_DISPLAY["es"]).get(idioma, idioma)
         embed = _card(_t(idioma, "idioma_ok_t"), lang=idioma)
         embed.description = _t(idioma, "idioma_ok_x", lang_name=lang_name)
