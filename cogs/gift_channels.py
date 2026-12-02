@@ -11,6 +11,36 @@ from .alliance import PaginatedChannelView
 logger = logging.getLogger('gift')
 
 
+def _resolve_guild(cog, interaction, alliance_id=None):
+    """Guild whose text channels can host a gift channel.
+
+    The Gift Code Settings panel runs in DM, where interaction.guild is None,
+    so the channel list cannot come from the interaction. Resolve the guild
+    from the alliance's stored discord_server_id instead, falling back to
+    the interaction guild and then to any guild the bot is in.
+    """
+    if interaction.guild is not None:
+        return interaction.guild
+    server_id = None
+    if alliance_id is not None:
+        try:
+            with sqlite3.connect('db/alliance.sqlite', timeout=30.0) as conn:
+                row = conn.execute(
+                    "SELECT discord_server_id FROM alliance_list WHERE alliance_id = ?",
+                    (alliance_id,),
+                ).fetchone()
+                if row and row[0]:
+                    server_id = int(row[0])
+        except Exception:
+            logger.exception("Error resolving guild for alliance %s", alliance_id)
+    if server_id:
+        guild = cog.bot.get_guild(server_id)
+        if guild is not None:
+            return guild
+    guilds = list(getattr(cog.bot, "guilds", []) or [])
+    return guilds[0] if guilds else None
+
+
 async def setup_gift_channel(cog, interaction: discord.Interaction):
     admin_info = await cog.get_admin_info(interaction.user.id)
     if not admin_info:
@@ -61,6 +91,15 @@ async def setup_gift_channel(cog, interaction: discord.Interaction):
             if alliance_id is None:
                 alliance_id = int(view.current_select.values[0])
 
+            guild = _resolve_guild(cog, select_interaction, alliance_id)
+            if guild is None:
+                if not select_interaction.response.is_done():
+                    await select_interaction.response.send_message(
+                        f"{theme.deniedIcon} No se encontró el servidor para esta alianza.",
+                        ephemeral=True
+                    )
+                return
+
             channel_embed = discord.Embed(
                 title=f"{theme.announceIcon} Gift Code Channel Setup",
                 description=(
@@ -68,7 +107,7 @@ async def setup_gift_channel(cog, interaction: discord.Interaction):
                     f"{theme.middleDivider}\n"
                     "Please select a channel for gift codes\n\n"
                     "**Page:** 1/1\n"
-                    f"**Total Channels:** {len(select_interaction.guild.text_channels)}"
+                    f"**Total Channels:** {len(guild.text_channels)}"
                 ),
                 color=theme.emColor1
             )
@@ -110,7 +149,7 @@ async def setup_gift_channel(cog, interaction: discord.Interaction):
                         ephemeral=True
                     )
 
-            channels = select_interaction.guild.text_channels
+            channels = guild.text_channels
             channel_view = PaginatedChannelView(channels, channel_select_callback)
 
             if not select_interaction.response.is_done():
@@ -535,58 +574,76 @@ async def manage_channel_settings(cog, interaction: discord.Interaction):
         )
 
         async def alliance_select_callback(alliance_interaction: discord.Interaction):
-            alliance_id = int(alliance_select.values[0])
-            alliance_name = alliance_names[alliance_id]
+            try:
+                alliance_id = int(alliance_select.values[0])
+                alliance_name = alliance_names[alliance_id]
 
-            channel_embed = discord.Embed(
-                title=f"{theme.announceIcon} Configure Channel for {alliance_name}",
-                description="Select a channel for gift codes:",
-                color=theme.emColor1
-            )
-
-            # Using PaginatedChannelView from alliance.py for channel selection
-
-            async def channel_callback(channel_interaction: discord.Interaction):
-                try:
-                    channel_id = int(channel_interaction.data["values"][0])
-
-                    cog.cursor.execute("""
-                        INSERT OR REPLACE INTO giftcode_channel (alliance_id, channel_id)
-                        VALUES (?, ?)
-                    """, (alliance_id, channel_id))
-                    cog.conn.commit()
-
-                    success_embed = discord.Embed(
-                        title=f"{theme.verifiedIcon} Channel Configured",
-                        description=(
-                            f"{theme.allianceIcon} **Alliance:** {alliance_name}\n"
-                            f"{theme.announceIcon} **Channel:** <#{channel_id}>\n\n"
-                            f"{theme.verifiedIcon} Channel has been successfully configured for gift code monitoring."
-                        ),
-                        color=theme.emColor3
+                # In DM interaction.guild is None; resolve the guild from the
+                # alliance's stored server instead (see _resolve_guild).
+                guild = _resolve_guild(cog, alliance_interaction, alliance_id)
+                if guild is None:
+                    await alliance_interaction.response.send_message(
+                        f"{theme.deniedIcon} No se encontró el servidor para esta alianza.",
+                        ephemeral=True
                     )
+                    return
 
-                    await channel_interaction.response.edit_message(
-                        embed=success_embed,
-                        view=None
-                    )
+                channel_embed = discord.Embed(
+                    title=f"{theme.announceIcon} Configure Channel for {alliance_name}",
+                    description="Select a channel for gift codes:",
+                    color=theme.emColor1
+                )
 
-                except Exception as e:
-                    cog.logger.exception(f"Error configuring channel: {e}")
-                    await channel_interaction.response.send_message(
+                # Using PaginatedChannelView from alliance.py for channel selection
+
+                async def channel_callback(channel_interaction: discord.Interaction):
+                    try:
+                        channel_id = int(channel_interaction.data["values"][0])
+
+                        cog.cursor.execute("""
+                            INSERT OR REPLACE INTO giftcode_channel (alliance_id, channel_id)
+                            VALUES (?, ?)
+                        """, (alliance_id, channel_id))
+                        cog.conn.commit()
+
+                        success_embed = discord.Embed(
+                            title=f"{theme.verifiedIcon} Channel Configured",
+                            description=(
+                                f"{theme.allianceIcon} **Alliance:** {alliance_name}\n"
+                                f"{theme.announceIcon} **Channel:** <#{channel_id}>\n\n"
+                                f"{theme.verifiedIcon} Channel has been successfully configured for gift code monitoring."
+                            ),
+                            color=theme.emColor3
+                        )
+
+                        await channel_interaction.response.edit_message(
+                            embed=success_embed,
+                            view=None
+                        )
+
+                    except Exception as e:
+                        cog.logger.exception(f"Error configuring channel: {e}")
+                        await channel_interaction.response.send_message(
+                            f"{theme.deniedIcon} An error occurred while configuring the channel.",
+                            ephemeral=True
+                        )
+
+                channel_view = PaginatedChannelView(
+                    guild.text_channels,
+                    channel_callback
+                )
+
+                await alliance_interaction.response.edit_message(
+                    embed=channel_embed,
+                    view=channel_view
+                )
+            except Exception as e:
+                cog.logger.exception(f"Error configuring channel: {e}")
+                if not alliance_interaction.response.is_done():
+                    await alliance_interaction.response.send_message(
                         f"{theme.deniedIcon} An error occurred while configuring the channel.",
                         ephemeral=True
                     )
-
-            channel_view = PaginatedChannelView(
-                alliance_interaction.guild.text_channels,
-                channel_callback
-            )
-
-            await alliance_interaction.response.edit_message(
-                embed=channel_embed,
-                view=channel_view
-            )
 
         alliance_select.callback = alliance_select_callback
         alliance_view = discord.ui.View(timeout=menu_timeout())
