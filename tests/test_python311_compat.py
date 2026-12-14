@@ -43,14 +43,30 @@ SKIP_DIR_NAMES = {
 }
 
 
+def _is_bot_code_dir(path: Path) -> bool:
+    """Skips dot folders (tool data, old code snapshots) and virtual environments of any name."""
+    if path.name in SKIP_DIR_NAMES or path.name.startswith("."):
+        return False
+    return not (path / "pyvenv.cfg").exists()
+
+
 def _iter_python_files(root: Path):
     if not root.exists():
         return
     for dirpath, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES]
+        dirs[:] = [d for d in dirs if _is_bot_code_dir(Path(dirpath) / d)]
         for fn in files:
             if fn.endswith(".py"):
                 yield Path(dirpath) / fn
+
+
+def _segment(lines, node):
+    """Same result as ast.get_source_segment, without splitting the whole file again for every node."""
+    first, last = node.lineno - 1, node.end_lineno - 1
+    if first == last:
+        return lines[first][node.col_offset:node.end_col_offset].decode()
+    return b"\n".join([lines[first][node.col_offset:], *lines[first + 1:last],
+                       lines[last][:node.end_col_offset]]).decode()
 
 
 def _scan_fstrings(path: Path):
@@ -65,7 +81,7 @@ def _scan_fstrings(path: Path):
         yield (e.lineno or 1, "syntax_error", f"{e.msg}")
         return
 
-    src_lines = src.splitlines(keepends=True)
+    lines = [line.encode() for line in src.split("\n")]
 
     for node in ast.walk(tree):
         if not isinstance(node, ast.JoinedStr):
@@ -73,7 +89,7 @@ def _scan_fstrings(path: Path):
         # Determine outer quote of this f-string by inspecting the original source.
         # ast doesn't expose the prefix/quote directly; pull it from the source span.
         try:
-            fstring_src = ast.get_source_segment(src, node) or ""
+            fstring_src = _segment(lines, node)
         except Exception:
             fstring_src = ""
         outer_quote = _outer_quote_of(fstring_src)
@@ -83,7 +99,7 @@ def _scan_fstrings(path: Path):
                 continue
             # Get the source text of the {expression} including the braces.
             try:
-                expr_src = ast.get_source_segment(src, value) or ""
+                expr_src = _segment(lines, value)
             except Exception:
                 expr_src = ""
             if not expr_src:
@@ -119,6 +135,15 @@ def _outer_quote_of(fstring_src: str) -> str | None:
         if rest.startswith(q):
             return q[0]
     return None
+
+
+def test_scan_skips_virtual_environments_and_dot_folders(tmp_path):
+    for folder in ("cogs", "my-env", ".superpowers/snapshot"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "module.py").write_text("", encoding="utf-8")
+    (tmp_path / "my-env" / "pyvenv.cfg").write_text("", encoding="utf-8")
+
+    assert list(_iter_python_files(tmp_path)) == [tmp_path / "cogs" / "module.py"]
 
 
 @pytest.mark.parametrize("root", ROOTS_TO_SCAN, ids=lambda p: p.name)

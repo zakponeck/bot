@@ -2,13 +2,16 @@
 import asyncio
 import json
 import logging
+import math
+import re
 import sqlite3
 import threading
 import time
 from collections import Counter
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import aiohttp
 import discord
@@ -20,7 +23,7 @@ from .gift_redemption import apply_removals, auto_remove_on, maybe_remove_transf
 from . import gift_state_resolver
 from .gift_state_resolver import _put_setting, _settings, left_alliance_state
 from .permission_handler import PermissionManager
-from .pimp_my_bot import count_text, theme
+from .pimp_my_bot import count_text, plural, theme
 from .process_queue import PLAYER_SYNC, PreemptedException
 
 logger = logging.getLogger('alliance')
@@ -28,13 +31,18 @@ logger = logging.getLogger('alliance')
 
 # --- Profile: which API to call and where each player field sits in its JSON ----------
 
+TROOPS = ("infantry", "lancer", "marksman")
+TROOP_COLUMNS = tuple(f"{troop}_tier" for troop in TROOPS)
 FIELDS = {
     "name": "nickname",
     "level": "furnace_lv",
     "kingdom": "kid",
     "power": "power",
     "avatar": "avatar_url",
+    **{column: column for column in TROOP_COLUMNS},
 }
+ROSTER_FIELDS = tuple(name for name in FIELDS if name not in TROOP_COLUMNS)
+TROOP_NUMBER_MAX = 99
 PER_MINUTE_MAX = 600
 PER_DAY_MAX = 1_000_000
 PLAYER_ID_PLACEHOLDERS = ("{id}", "{fid}")
@@ -48,14 +56,24 @@ DEFAULT_PROFILE = {
     "per_minute": 30,
     "per_day": 1000,
     "fields": {name: "" for name in FIELDS},
+    "roster_path": "",
+    "roster_list": "",
+    "roster_id": "",
+    "roster_fields": {name: "" for name in ROSTER_FIELDS},
 }
+PATH_GROUPS = {"fields": FIELDS, "roster_fields": ROSTER_FIELDS}
+
+
+def _paths(raw, names) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    return {name: raw.get(name) or "" for name in names}
 
 
 def normalise(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
-    profile = {key: raw.get(key, default) for key, default in DEFAULT_PROFILE.items() if key != "fields"}
-    fields = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
-    profile["fields"] = {name: fields.get(name) or "" for name in FIELDS}
+    profile = {key: raw.get(key, default) for key, default in DEFAULT_PROFILE.items() if key not in PATH_GROUPS}
+    for group, names in PATH_GROUPS.items():
+        profile[group] = _paths(raw.get(group), names)
     return profile
 
 
@@ -74,10 +92,28 @@ def problems(profile: dict) -> list[str]:
     header = profile.get("auth_header")
     if not isinstance(header, str) or not header.strip() or any(c in header for c in ": \t\r\n"):
         found.append("The header name needs to be a single word, without spaces or colons.")
-    fields = profile.get("fields")
-    if not isinstance(fields, dict) or any(not isinstance(fields.get(name, ""), str) for name in FIELDS):
-        found.append("Each field path must be text, like player.nick_name.")
+    roster_path = profile.get("roster_path", "")
+    if not isinstance(roster_path, str) or (roster_path and "{tag}" not in roster_path):
+        found.append("Put {tag} in the roster path where the alliance tag goes.")
+    for group, names in PATH_GROUPS.items():
+        paths = profile.get(group)
+        if not isinstance(paths, dict) or any(not isinstance(paths.get(name, ""), str) for name in names):
+            found.append("Each field path must be text, like player.nick_name.")
+    if any(not isinstance(profile.get(key, ""), str) for key in ("roster_list", "roster_id")):
+        found.append("The member list and player ID paths must be text, like members.")
     return found
+
+
+def roster_ready(profile: dict) -> bool:
+    return not missing_for_roster(profile)
+
+
+def missing_for_roster(profile: dict) -> list[str]:
+    missing = [label for key, label in (("roster_path", "the roster path"), ("roster_list", "the member list path"),
+                                        ("roster_id", "the player ID path")) if not profile[key]]
+    if not any(profile["roster_fields"].values()):
+        missing.append("at least one member field")
+    return missing
 
 
 def missing_for_sync(profile: dict) -> list[str]:
@@ -104,6 +140,8 @@ def extract(payload, path: str):
             node = node.get(part)
         elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
             node = node[int(part)]
+        elif isinstance(node, list) and "=" in part:
+            node = _matching(node, *part.split("=", 1))
         else:
             return None
         if node is None:
@@ -111,13 +149,27 @@ def extract(payload, path: str):
     return node
 
 
+def _matching(items: list, key: str, value: str):
+    return next((item for item in items if isinstance(item, dict) and _whole(item.get(key)) == value), None)
+
+
 def _whole(value) -> str:
     return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+
+def _troop_number(value):
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return int(number) if number.is_integer() and 0 <= number <= TROOP_NUMBER_MAX else None
 
 
 def convert(field: str, value):
     if value is None or isinstance(value, (dict, list, bool)):
         return None
+    if field in TROOP_COLUMNS:
+        return _troop_number(value)
     if field == "name":
         return str(value).strip() or None
     if field == "level":
@@ -130,13 +182,36 @@ def convert(field: str, value):
     return url if url.startswith(("http://", "https://")) else None
 
 
-def read_player(payload, profile: dict) -> dict:
+def read_values(payload, paths: dict) -> dict:
     values = {}
     for name, column in FIELDS.items():
-        value = convert(name, extract(payload, profile["fields"][name]))
+        value = convert(name, extract(payload, paths.get(name, "")))
         if value is not None:
             values[column] = value
     return values
+
+
+def read_player(payload, profile: dict) -> dict:
+    return read_values(payload, profile["fields"])
+
+
+def _player_id(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return int(value) if isinstance(value, str) and value.strip().isdigit() else None
+
+
+def read_roster(payload, profile: dict) -> dict:
+    """{player ID: values} for every member in a roster answer."""
+    members = extract(payload, profile["roster_list"])
+    found = {}
+    for member in members if isinstance(members, list) else []:
+        fid = _player_id(extract(member, profile["roster_id"]))
+        if fid is not None:
+            found[fid] = read_values(member, profile["roster_fields"])
+    return found
 
 
 def export_profile(profile: dict) -> str:
@@ -168,21 +243,38 @@ class FetchResult:
     retry_after: float | None = None
 
 
+def _api_url(profile: dict, path: str) -> str:
+    return f"{profile['base_url'].rstrip('/')}/{path.lstrip('/')}"
+
+
 def player_url(profile: dict, fid) -> str:
-    path = profile["player_path"].lstrip("/")
+    path = profile["player_path"]
     for placeholder in PLAYER_ID_PLACEHOLDERS:
         path = path.replace(placeholder, str(int(fid)))
-    return f"{profile['base_url'].rstrip('/')}/{path}"
+    return _api_url(profile, path)
+
+
+def roster_url(profile: dict, kid, tag: str) -> str:
+    path = profile["roster_path"].replace("{kingdom}", str(int(kid))).replace("{tag}", quote(tag.strip(), safe=""))
+    return _api_url(profile, path)
 
 
 async def fetch_player(session: aiohttp.ClientSession, profile: dict, key: str, fid) -> FetchResult:
+    return await fetch_json(session, profile, key, player_url(profile, fid))
+
+
+async def fetch_roster(session: aiohttp.ClientSession, profile: dict, key: str, kid, tag) -> FetchResult:
+    return await fetch_json(session, profile, key, roster_url(profile, kid, tag))
+
+
+async def fetch_json(session: aiohttp.ClientSession, profile: dict, key: str, url: str) -> FetchResult:
     headers = {"Accept": "application/json"}
     if key:
         headers[profile["auth_header"]] = key
     try:
-        async with session.get(player_url(profile, fid), headers=headers, timeout=REQUEST_TIMEOUT) as response:
-            if response.status == 429:
-                return FetchResult(429, retry_after=rate_limit_delay(response))
+        async with session.get(url, headers=headers, timeout=REQUEST_TIMEOUT) as response:
+            if response.status in (202, 429):
+                return FetchResult(response.status, retry_after=rate_limit_delay(response))
             if response.status != 200:
                 return FetchResult(response.status)
             try:
@@ -200,6 +292,7 @@ SETTINGS_DB = 'db/settings.sqlite'
 INTERVAL_DEFAULT_HOURS = 24
 INTERVAL_MIN_HOURS = 1
 INTERVAL_MAX_HOURS = 720
+TROOP_INTERVAL_DEFAULT_HOURS = 168
 KEEP_MINUTES_DEFAULT = 5
 KEEP_MINUTES_MIN = 1
 KEEP_MINUTES_MAX = 1440
@@ -211,6 +304,21 @@ def _json_dict(value) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _json_list(value) -> list:
+    try:
+        value = json.loads(value or "")
+    except ValueError:
+        return []
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _float_or_none(value):
+    try:
+        return float(value) if value else None
+    except ValueError:
+        return None
 
 
 def _datetime(value):
@@ -264,6 +372,14 @@ SETTINGS = {
     "keep": ('api_sync_autodelete', _keep_mode, KEEP_STORED.__getitem__),
     "keep_minutes": ('api_sync_keep_minutes', _int_or(KEEP_MINUTES_DEFAULT),
                      _int_within(KEEP_MINUTES_MIN, KEEP_MINUTES_MAX, "minutes")),
+    "tags": ('api_sync_tags', _json_dict, json.dumps),
+    "troop_interval": ('api_sync_troop_interval_hours', _int_or(TROOP_INTERVAL_DEFAULT_HOURS),
+                       _int_within(0, INTERVAL_MAX_HOURS, "hours")),
+    "troop_alliances": ('api_sync_troop_alliances', _json_list, json.dumps),
+    "troop_queued": ('api_sync_troop_queued', _datetime, datetime.isoformat),
+    "troop_last": ('api_sync_troop_last', _json_dict, json.dumps),
+    "troops_checked": ('api_sync_full_pass', _datetime, datetime.isoformat),
+    "pace": ('api_sync_pace', _float_or_none, str),
 }
 
 
@@ -331,10 +447,12 @@ def budget_spent() -> bool:
         return False
 
 
-def members_to_sync(alliance_id=None, before=None) -> list:
+def members_to_sync(alliance_ids=None, before=None) -> list:
     where, params = "alliance IS NOT NULL AND alliance != ''", ()
-    if alliance_id is not None:
-        where, params = "alliance = ?", (str(alliance_id),)
+    if alliance_ids is not None:
+        if not alliance_ids:
+            return []
+        where, params = f"alliance IN ({', '.join('?' * len(alliance_ids))})", tuple(map(str, alliance_ids))
     if before is not None:
         where, params = f"{where} AND (api_synced_at IS NULL OR api_synced_at < ?)", params + (before,)
     with closing(sqlite3.connect(USERS_DB, timeout=30.0)) as conn:
@@ -359,7 +477,7 @@ def mark_synced(fid, when: str, conn=None) -> None:
         users.execute("UPDATE users SET api_synced_at = ? WHERE fid = ?", (when, fid))
 
 
-_SNAPSHOT = ("nickname", "furnace_lv", "kid", "power", "avatar_url")
+_SNAPSHOT = ("nickname", "furnace_lv", "kid", "power", "avatar_url", *TROOP_COLUMNS)
 
 
 def member_snapshot(fid, conn=None):
@@ -371,6 +489,15 @@ def member_snapshot(fid, conn=None):
 def save_avatar(fid, url: str, conn=None) -> None:
     with _users(conn) as users:
         users.execute("UPDATE users SET avatar_url = ? WHERE fid = ?", (url, fid))
+
+
+def save_troops(fid, values: dict, conn=None) -> None:
+    troops = {column: values[column] for column in TROOP_COLUMNS if column in values}
+    if not troops:
+        return
+    assignments = ", ".join(f"{column} = ?" for column in troops)
+    with _users(conn) as users:
+        users.execute(f"UPDATE users SET {assignments} WHERE fid = ?", (*troops.values(), fid))
 
 
 ALLIANCE_DB = 'db/alliance.sqlite'
@@ -391,6 +518,159 @@ def set_sync_channel(alliance_id, channel_id: int) -> None:
         conn.commit()
 
 
+def alliance_kingdoms() -> dict:
+    with closing(sqlite3.connect(ALLIANCE_DB, timeout=30.0)) as conn:
+        return {str(alliance_id): kid for alliance_id, kid in conn.execute("SELECT alliance_id, kid FROM alliance_list")}
+
+
+def roster_targets() -> dict:
+    """{alliance: (kingdom, tag)} for alliances with both set."""
+    kingdoms = alliance_kingdoms()
+    return {alliance: (kingdoms[alliance], tag) for alliance, tag in load_setting("tags").items()
+            if tag and kingdoms.get(alliance) is not None}
+
+
+def save_tag(alliance_id, tag: str) -> None:
+    tags = load_setting("tags")
+    tags[str(alliance_id)] = tag.strip()
+    save_setting("tags", {alliance: value for alliance, value in tags.items() if value})
+
+
+def tracks_troops(profile: dict) -> bool:
+    return any(profile["fields"][column] for column in TROOP_COLUMNS)
+
+
+def troop_checks_needed(profile: dict) -> bool:
+    """Rosters carry no troop tiers, so alliances read by roster need their own one-by-one checks."""
+    return roster_ready(profile) and tracks_troops(profile)
+
+
+def _chosen_targets(rosters, chosen) -> list:
+    return [alliance for alliance in rosters if not chosen or alliance in chosen]
+
+
+def troop_targets() -> list:
+    """Alliances a troop check looks up: the chosen ones read by roster; none chosen means all."""
+    return _chosen_targets(roster_targets(), set(load_setting("troop_alliances")))
+
+
+def troop_last_queued(state: dict):
+    return state["troop_queued"] or state["troops_checked"]
+
+
+def troop_due(state: dict, now) -> bool:
+    return (troop_checks_needed(state["profile"]) and state["troop_interval"] > 0
+            and is_due(now, troop_last_queued(state), state["troop_interval"]))
+
+
+def member_counts() -> dict:
+    with closing(sqlite3.connect(USERS_DB, timeout=30.0)) as conn:
+        rows = conn.execute("SELECT alliance, COUNT(*) FROM users "
+                            "WHERE alliance IS NOT NULL AND alliance != '' GROUP BY alliance").fetchall()
+    return {str(alliance): count for alliance, count in rows}
+
+
+# --- Schedules: typed intervals and what they cost --------------------------------------
+
+_DURATION_PART = re.compile(r"(\d+)([wdh])")
+_UNIT_HOURS = {"w": 168, "d": 24, "h": 1}
+
+
+def parse_hours(text):
+    """Hours in `24`, `12h`, `3d`, `1w` or `2d5h`; None when the text is none of those."""
+    text = (text or "").lower().replace(" ", "")
+    if text.isdigit():
+        return int(text)
+    parts = _DURATION_PART.findall(text)
+    if not parts or "".join(number + unit for number, unit in parts) != text:
+        return None
+    return sum(int(number) * _UNIT_HOURS[unit] for number, unit in parts)
+
+
+def short_hours(hours: int) -> str:
+    days, rest = divmod(hours, 24)
+    return "".join(f"{number}{unit}" for number, unit in ((days, "d"), (rest, "h")) if number) or "0h"
+
+
+def hours_text(hours: int) -> str:
+    days, rest = divmod(hours, 24)
+    return " and ".join(count_text(number, unit) for number, unit in ((days, "day"), (rest, "hour")) if number)
+
+
+def every_text(hours: int) -> str:
+    return {1: "every hour", 24: "every day", 168: "every week"}.get(hours) or f"every {hours_text(hours)}"
+
+
+def duration_text(seconds: float) -> str:
+    minutes = math.ceil(seconds / 60)
+    if minutes <= 1:
+        return "a minute"
+    return f"{minutes} minutes" if minutes < 120 else f"{round(minutes / 60)} hours"
+
+
+SYNC, TROOP_CHECK = "sync", "troops"
+_OTHER_RUNS = {SYNC: "troop checks", TROOP_CHECK: "Auto Sync"}
+PACE_SAMPLE_MIN = 10
+
+
+@dataclass
+class Usage:
+    """Requests each scheduled run makes and how often it runs; hours 0 means it doesn't run."""
+    sync_requests: int
+    sync_hours: int
+    troop_requests: int
+    troop_hours: int
+    per_day: int
+    seconds_per_request: float
+
+    def cost(self, kind) -> tuple:
+        return (self.sync_requests, self.sync_hours) if kind == SYNC else (self.troop_requests, self.troop_hours)
+
+    def daily(self, kind) -> int:
+        requests, hours = self.cost(kind)
+        return math.ceil(requests * 24 / hours) if hours else 0
+
+    def seconds(self, kind) -> float:
+        return self.cost(kind)[0] * self.seconds_per_request
+
+    def with_hours(self, kind, hours) -> "Usage":
+        return replace(self, **{"sync_hours" if kind == SYNC else "troop_hours": hours})
+
+    def warnings(self, kind) -> list:
+        requests, hours = self.cost(kind)
+        if not hours or not requests:
+            return []
+        daily, other = self.daily(kind), self.daily(TROOP_CHECK if kind == SYNC else SYNC)
+        together = f"Together with {_OTHER_RUNS[kind]}, that's" if other else "That's"
+        found = []
+        if daily + other > self.per_day:
+            found.append(f"{together} {daily + other:,} requests a day, more than your daily limit of "
+                         f"{self.per_day:,}. Once the limit is reached, the rest waits for the next day.")
+        elif daily > self.per_day / 2:
+            found.append(f"That's {round(daily * 100 / self.per_day)}% of your daily limit, which leaves "
+                         f"{self.per_day - daily - other:,} requests for everything else, like new members.")
+        if self.seconds(kind) > hours * 3600 / 2:
+            found.append(f"Each run takes about {duration_text(self.seconds(kind))}, "
+                         f"more than half the time between runs.")
+        return found
+
+
+def load_usage() -> Usage:
+    state = load_settings("profile", "enabled", "interval", "troop_interval", "troop_alliances", "pace")
+    profile = state["profile"]
+    counts = member_counts()
+    rosters = roster_targets() if roster_ready(profile) else {}
+    troops = troop_checks_needed(profile)
+    return Usage(
+        sync_requests=sum(1 if alliance in rosters else count for alliance, count in counts.items()),
+        sync_hours=state["interval"] if state["enabled"] else 0,
+        troop_requests=sum(counts.get(alliance, 0)
+                           for alliance in _chosen_targets(rosters, set(state["troop_alliances"]))) if troops else 0,
+        troop_hours=state["troop_interval"] if troops else 0,
+        per_day=profile["per_day"],
+        seconds_per_request=state["pace"] or 60 / profile["per_minute"])
+
+
 def clear_sync_channel(alliance_id) -> None:
     with closing(sqlite3.connect(ALLIANCE_DB, timeout=30.0)) as conn:
         conn.execute("UPDATE alliancesettings SET channel_id = NULL WHERE alliance_id = ?", (int(alliance_id),))
@@ -403,6 +683,7 @@ STOPPED = "Stopped by an admin."
 SERVER_ATTEMPTS = 3
 RATE_LIMIT_RETRIES = 5
 RATE_LIMIT_MAX_WAIT = 300.0
+PENDING_MAX_WAIT = 60.0
 KEY_REJECTED = "The API didn't accept your key. Check it under API Key."
 KEY_ERRORS = {
     401: KEY_REJECTED,
@@ -444,6 +725,9 @@ class RunResult:
     kingdom_changed: list = field(default_factory=list)
     transfers: list = field(default_factory=list)
     no_data: dict = field(default_factory=dict)
+    pending: list = field(default_factory=list)
+    pending_wait: float = 0.0
+    roster_missed: list = field(default_factory=list)
     error: str | None = None
     stopped: str | None = None
     preempted: bool = False
@@ -495,15 +779,15 @@ def _should_stop(queue, result) -> bool:
     return bool(result.stopped or result.preempted)
 
 
-async def _fetch(fetch, fid, take_slot, sleep, result, queue):
-    """The member's answer after retries, or None when the run has to end."""
+async def _fetch(request, take_slot, sleep, result, queue):
+    """The answer after retries, or None when the run has to end."""
     server_failures = rate_limited = 0
     while True:
         if not await take_slot():
             result.stopped = BUDGET_USED
             return None
         result.requests += 1
-        answer = await fetch(fid)
+        answer = await request()
         if answer.status == 429 and rate_limited < RATE_LIMIT_RETRIES:
             rate_limited += 1
             wait = 60.0 if answer.retry_after is None else answer.retry_after
@@ -520,6 +804,10 @@ async def _fetch(fetch, fid, take_slot, sleep, result, queue):
             server_failures += 1
             await sleep(2.0 ** server_failures)
             continue
+        if answer.status in KEY_ERRORS:
+            result.error = KEY_ERRORS[answer.status]
+            logger.error(f"Player Sync: API answered HTTP {answer.status}, run stopped")
+            return None
         return answer
 
 
@@ -544,11 +832,13 @@ def _write_member(conn, fid, alliance, before, values, result):
     avatar = values.pop("avatar_url", None)
     if avatar and avatar != before["avatar_url"]:
         save_avatar(fid, avatar, conn)
+    save_troops(fid, values, conn)
     transfer_kid = _transfer_to(alliance, before, values)
     pending = transfer_kid is not None and auto_remove_on(alliance)
     changed = apply_member_edit(fid, nickname=values.get("nickname"), furnace_lv=values.get("furnace_lv"),
                                 kid=None if pending else values.get("kid"), power=values.get("power"), conn=conn)
     name = str(before["nickname"] or fid)[:NAME_LENGTH]
+    _note_troop_changes(fid, name, alliance, before, values, result)
     if transfer_kid is not None:
         result.transfers.append(Transfer(str(alliance), fid, name, transfer_kid, pending=pending,
                                          old_kid=before["kid"]))
@@ -561,6 +851,14 @@ def _write_member(conn, fid, alliance, before, values, result):
         result.changes.setdefault(alliance, []).append(Change(label, fid, name, before[column], values[column]))
 
 
+def _note_troop_changes(fid, name, alliance, before, values, result):
+    """Tier changes go to the Sync Log; a first tier isn't a change, so a first check stays quiet."""
+    for column in TROOP_COLUMNS:
+        old, new = before[column], values.get(column)
+        if old is not None and new is not None and new != old:
+            result.changes.setdefault(alliance, []).append(Change(column, fid, name, old, new))
+
+
 def _no_data(fid, alliance, result):
     with closing(sqlite3.connect(USERS_DB, timeout=30.0)) as conn:
         before = member_snapshot(fid, conn)
@@ -570,23 +868,24 @@ def _no_data(fid, alliance, result):
     result.no_data.setdefault(alliance, []).append((fid, name))
 
 
-def _apply(fid, alliance, values, result):
+def _apply_all(found: dict, alliance, result):
     with closing(sqlite3.connect(USERS_DB, timeout=30.0)) as conn:
-        before = member_snapshot(fid, conn)
-        if before is not None:
-            _write_member(conn, fid, alliance, before, values, result)
-        mark_synced(fid, utc_now(), conn)
+        for fid, values in found.items():
+            before = member_snapshot(fid, conn)
+            if before is not None:
+                _write_member(conn, fid, alliance, before, values, result)
+            mark_synced(fid, utc_now(), conn)
         conn.commit()
+
+
+def _apply(fid, alliance, values, result):
+    _apply_all({fid: values}, alliance, result)
 
 
 async def _sync_member(fetch, profile, fid, alliance, take_slot, sleep, result, queue) -> bool:
     """False when the run has to end."""
-    answer = await _fetch(fetch, fid, take_slot, sleep, result, queue)
+    answer = await _fetch(lambda: fetch(fid), take_slot, sleep, result, queue)
     if answer is None:
-        return False
-    if answer.status in KEY_ERRORS:
-        result.error = KEY_ERRORS[answer.status]
-        logger.error(f"Player Sync: API answered HTTP {answer.status}, run stopped")
         return False
     if answer.status == 200 and answer.payload is None:
         result.error = NOT_JSON
@@ -594,6 +893,11 @@ async def _sync_member(fetch, profile, fid, alliance, take_slot, sleep, result, 
         return False
     if answer.status == 0 or answer.status >= 429:
         logger.warning(f"Player Sync: no usable answer for {fid} (HTTP {answer.status}), skipped")
+        return True
+    if answer.status == 202:
+        logger.info(f"Player Sync: API is still looking up {fid}, asking again later")
+        result.pending.append((fid, alliance))
+        result.pending_wait = max(result.pending_wait, answer.retry_after or 0.0)
         return True
     if answer.status == 200:
         await asyncio.to_thread(_apply, fid, alliance, read_player(answer.payload, profile), result)
@@ -604,27 +908,82 @@ async def _sync_member(fetch, profile, fid, alliance, take_slot, sleep, result, 
     return True
 
 
-async def run_sync(fetch, profile, *, alliance_id=None, queue=None, started_at=None, reporter=None,
-                   sleep=asyncio.sleep, today=utc_today) -> RunResult:
+def _ended(result) -> bool:
+    return bool(result.error or result.stopped or result.preempted)
+
+
+async def run_sync(fetch, profile, *, alliance_ids=None, queue=None, started_at=None, reporter=None,
+                   sleep=asyncio.sleep, today=utc_today, fetch_roster=None) -> RunResult:
     result = RunResult()
     missing = missing_for_sync(profile)
     if missing:
         result.error = f"Player Sync still needs {and_list(missing)} before it can run."
         return result
-    members = await asyncio.to_thread(members_to_sync, alliance_id, started_at)
+    members = await asyncio.to_thread(members_to_sync, alliance_ids, started_at)
     if reporter:
         await reporter.start(Counter(str(alliance) for _, alliance in members))
-    for fid, alliance in members:
-        if _should_stop(queue, result):
-            break
-        try:
-            if not await _sync_member(fetch, profile, fid, alliance, lambda: _take_slot(profile, today),
-                                      sleep, result, queue):
-                break
-        except Exception as e:
-            logger.warning(f"Player Sync: {fid} failed, skipped: {e}")
+    take_slot = lambda: _take_slot(profile, today)
+
+    async def sync_roster(alliance, kid, tag, fids) -> set:
+        """Writes every member the alliance's roster lists; returns their IDs."""
+        answer = await _fetch(lambda: fetch_roster(kid, tag), take_slot, sleep, result, queue)
+        if answer is None:
+            return set()
+        found = read_roster(answer.payload, profile) if answer.status == 200 else {}
+        covered = {fid: found[fid] for fid in fids if fid in found}
+        if not covered:
+            logger.warning(f"Player Sync: roster for {tag} in kingdom {kid} listed none of the members "
+                           f"(HTTP {answer.status}), checking them one by one")
+            result.roster_missed.append(alliance)
+            return set()
+        await asyncio.to_thread(_apply_all, covered, alliance, result)
+        result.checked += len(covered)
         if reporter:
-            await reporter.advance(str(alliance))
+            for _ in covered:
+                await reporter.advance(alliance)
+        logger.info(f"Player Sync: roster for {tag} covered {len(covered)} of {len(fids)} members")
+        return set(covered)
+
+    async def sync_rosters() -> list:
+        """Reads each alliance's roster in one request; returns the members still to look up one by one."""
+        by_alliance = {}
+        for fid, alliance in members:
+            by_alliance.setdefault(str(alliance), []).append(fid)
+        covered = set()
+        for alliance, (kid, tag) in (await asyncio.to_thread(roster_targets)).items():
+            if alliance not in by_alliance:
+                continue
+            if _should_stop(queue, result):
+                break
+            try:
+                covered |= await sync_roster(alliance, kid, tag, by_alliance[alliance])
+            except Exception as e:
+                logger.warning(f"Player Sync: roster for {tag} failed, checking its members one by one: {e}")
+            if _ended(result):
+                break
+        return [(fid, alliance) for fid, alliance in members if fid not in covered]
+
+    async def sync_members(batch, progress=True):
+        for fid, alliance in batch:
+            if _should_stop(queue, result):
+                return
+            checked_before = result.checked
+            try:
+                if not await _sync_member(fetch, profile, fid, alliance, take_slot, sleep, result, queue):
+                    return
+            except Exception as e:
+                logger.warning(f"Player Sync: {fid} failed, skipped: {e}")
+            if reporter and progress:
+                await reporter.advance(str(alliance), checked=result.checked > checked_before)
+
+    if fetch_roster is not None:
+        members = await sync_rosters()
+    if not _ended(result):
+        await sync_members(members)
+    if result.pending and not _ended(result):
+        pending, result.pending = result.pending, []
+        await sleep(min(result.pending_wait, PENDING_MAX_WAIT))
+        await sync_members(pending, progress=False)
     return result
 
 
@@ -643,7 +1002,7 @@ async def remove_transfers(cog, result: RunResult) -> set:
                 result.kingdom_changed.append(transfer.fid)
     if not candidates:
         return set()
-    removed = {fid for _, fid, _ in await apply_removals(cog, candidates)}
+    removed = {fid for _, fid, _ in await apply_removals(cog, candidates, api_confirmed=True)}
     for transfer in result.transfers:
         transfer.removed = transfer.fid in removed
     return removed
@@ -666,12 +1025,14 @@ async def api_available_async() -> bool:
 
 NOT_SET_UP = "not_set_up"
 BUDGET_SPENT = "budget_spent"
+PENDING = "pending"
 FAILED = "failed"
 
 
 @dataclass(frozen=True)
 class Lookup:
-    """`values` when the API knew the player, else `reason`: None for unknown (404), or why it wasn't asked or failed."""
+    """`values` when the API knew the player, else `reason`: None for unknown (404), PENDING while the API
+    is still looking them up, or why it wasn't asked or failed."""
     values: dict | None = None
     reason: str | None = None
 
@@ -696,6 +1057,8 @@ async def lookup_player(session, fid) -> Lookup:
             return Lookup(read_player(answer.payload, profile))
         if answer.status == 404:
             return Lookup()
+        if answer.status == 202:
+            return Lookup(reason=PENDING)
         logger.warning(f"Player Sync: lookup of {fid} gave no usable answer (HTTP {answer.status})")
     except Exception as e:
         logger.warning(f"Player Sync: lookup of {fid} failed: {e}")
@@ -728,6 +1091,7 @@ class NewMember:
     avatar_url: str | None = None
     from_api: bool = False
     verified: bool = False
+    troops: dict = field(default_factory=dict)
 
 
 async def probe_state(bot, fid, alliance_id):
@@ -748,7 +1112,8 @@ async def look_up_new_member(bot, fid, alliance_id, name=None, level=None, *, pr
     api = lookup.values or {}
     member = NewMember(new_member_name((name or "").strip() or api.get("nickname"), fid),
                        api.get("furnace_lv") or level or 0, api.get("kid"),
-                       api.get("power"), api.get("avatar_url"), lookup.values is not None)
+                       api.get("power"), api.get("avatar_url"), lookup.values is not None,
+                       troops={column: api[column] for column in TROOP_COLUMNS if column in api})
     if member.kid is None and probe:
         member.kid, member.verified = await probe_state(bot, fid, alliance_id)
     return member
@@ -758,6 +1123,7 @@ def _store_api_values(member: NewMember, fid):
     with closing(sqlite3.connect(USERS_DB, timeout=30.0)) as conn:
         if member.avatar_url:
             save_avatar(fid, member.avatar_url, conn)
+        save_troops(fid, member.troops, conn)
         apply_member_edit(fid, power=member.power, conn=conn)
         mark_synced(fid, utc_now(), conn)
         conn.commit()
@@ -794,26 +1160,40 @@ def _sync_log_embed(name, description, color) -> discord.Embed:
 
 
 def progress_embed(name, done, total) -> discord.Embed:
-    return _sync_log_embed(name, f"Syncing {name}…\n`{done}` of {count_text(total, 'member')} checked so far.",
-                           theme.emColor1)
+    return _sync_log_embed(name, f"Syncing {name}…\n{_out_of(done, total)} checked so far.", theme.emColor1)
 
 
-def _member(fid, name) -> str:
-    return f"**{name}** `{fid}`"
+def _out_of(done, total) -> str:
+    return f"`{done}/{total}` {plural(total, 'member')}"
+
+
+def _isolated(text) -> str:
+    """Keeps a right-to-left name from flipping the rest of the line."""
+    return f"\u2068{text}\u2069"
+
+
+def _member(fid, name, detail="", joiner=" · ") -> str:
+    head = joiner.join(part for part in (f"**{_isolated(name)}**", detail) if part)
+    return f"\u200e{head} · `{fid}`"
 
 
 def change_entry(change: Change) -> str:
+    if change.label in TROOP_COLUMNS:
+        troop = change.label.removesuffix("_tier").title()
+        return _member(change.fid, change.name, f"{troop} T{change.old} {theme.forwardIcon} T{change.new}")
     column = _CHANGE_COLUMNS[change.label]
     new = _show(column, change.new)
     if change.old is None:
-        return f"{_member(change.fid, change.name)}  set to {new}"
-    return f"{_member(change.fid, change.name)}  {_show(column, change.old)} {theme.forwardIcon} {new}"
+        return _member(change.fid, change.name, f"set to {new}")
+    if column == "nickname":
+        return _member(change.fid, _show(column, change.old), f"renamed to **{_isolated(new)}**", " ")
+    return _member(change.fid, change.name, f"{_show(column, change.old)} {theme.forwardIcon} {new}")
 
 
 def transfer_entry(transfer: Transfer) -> str:
     if transfer.old_kid is None:
-        return f"{_member(transfer.fid, transfer.name)}  moved to State {transfer.kid}"
-    return f"{_member(transfer.fid, transfer.name)}  State {transfer.old_kid} {theme.forwardIcon} {transfer.kid}"
+        return _member(transfer.fid, transfer.name, f"moved to State {transfer.kid}")
+    return _member(transfer.fid, transfer.name, f"State {transfer.old_kid} {theme.forwardIcon} {transfer.kid}")
 
 
 def _section(icon, title, entries, note="") -> list:
@@ -832,6 +1212,9 @@ def history_sections(result: RunResult, alliance) -> list:
         entries = [change_entry(c) for c in changes if c.label == label]
         if entries:
             sections.append(_section(getattr(theme, icon), title, entries))
+    troops = [change_entry(c) for c in changes if c.label in TROOP_COLUMNS]
+    if troops:
+        sections.append(_section(theme.trainingIcon, "Troops", troops))
     return sections
 
 
@@ -849,9 +1232,9 @@ def power_line(result: RunResult, alliance) -> str | None:
 def _body(sections, power) -> list:
     lines = []
     for section in sections:
-        lines += [""] + section
+        lines += [theme.middleDivider] + section
     if power:
-        lines += ["", power]
+        lines += [theme.middleDivider, power]
     return lines
 
 
@@ -868,14 +1251,27 @@ def pages(lines, limit=PAGE_LENGTH) -> list:
 
 
 def paused_lines(done, total, sections, power) -> list:
-    return [f"Paused after `{done}` of {count_text(total, 'member')} so the bot can finish other work first. "
+    return [f"Paused after {_out_of(done, total)} so the bot can finish other work first. "
             f"The sync continues on its own and posts a new message."] + _body(sections, power)
 
 
-def results_lines(done, total, sections, power, result: RunResult) -> list:
-    lines = [f"Checked `{done}` of {count_text(total, 'member')}."] + _body(sections, power)
+def not_checked_text(count) -> str:
+    return (f"{count_text(count, 'member')} couldn't be checked, usually because the API didn't answer. "
+            f"Nothing changed for them, and the next sync tries again.")
+
+
+ROSTER_MISSED = ("The alliance roster didn't list any of these members, so they were checked one by one. "
+                 "Check the alliance's tag under Player Sync, then Roster.")
+
+
+def results_lines(done, total, sections, power, result: RunResult, skipped=0, roster_missed=False) -> list:
+    lines = [f"Checked {_out_of(done, total)}."] + _body(sections, power)
+    if roster_missed:
+        lines += ["", f"{theme.infoIcon} {ROSTER_MISSED}"]
     if not sections and not power and done and not result.error:
         lines += ["", NO_CHANGES]
+    if skipped:
+        lines += ["", f"{theme.warnIcon} {not_checked_text(skipped)}"]
     reason = result.error or result.stopped
     if reason:
         lines += ["", f"{theme.warnIcon} {reason}"]
@@ -898,6 +1294,7 @@ class _Post:
     total: int
     edited_at: float
     done: int = 0
+    skipped: int = 0
 
 
 class SyncLogReporter:
@@ -930,11 +1327,14 @@ class SyncLogReporter:
             return
         self.posts[alliance] = _Post(message, channel, name, total, self.clock())
 
-    async def advance(self, alliance):
+    async def advance(self, alliance, checked=True):
         post = self.posts.get(alliance)
         if post is None:
             return
-        post.done += 1
+        if checked:
+            post.done += 1
+        else:
+            post.skipped += 1
         if self.clock() - post.edited_at >= PROGRESS_EDIT_SECONDS:
             post.edited_at = self.clock()
             await self._edit(alliance, progress_embed(post.name, post.done, post.total))
@@ -947,8 +1347,10 @@ class SyncLogReporter:
             if result.preempted:
                 lines, color = paused_lines(post.done, post.total, shown, power), theme.emColor1
             else:
-                lines = results_lines(post.done, post.total, shown, power, result)
-                color = theme.emColor2 if result.error else theme.emColor3
+                lines = results_lines(post.done, post.total, shown, power, result, post.skipped,
+                                      alliance in result.roster_missed)
+                nobody_checked = post.skipped and not post.done
+                color = theme.emColor2 if result.error or nobody_checked else theme.emColor3
             keep_minutes = None if sections and self.keep_history else self.keep_minutes
             await self._publish(alliance, post, pages(lines), color, keep_minutes)
 
@@ -991,6 +1393,14 @@ class SyncLogReporter:
 
 def is_due(now, last_queued, interval_hours) -> bool:
     return last_queued is None or now - last_queued >= timedelta(hours=interval_hours)
+
+
+def save_run(result: RunResult, scope, troops: bool, every_target: bool, seconds: float) -> None:
+    save_setting("troop_last" if troops else "last_run", summary(result, scope))
+    if every_target and not _ended(result):
+        save_setting("troops_checked", datetime.now(timezone.utc))
+    if result.requests >= PACE_SAMPLE_MIN:
+        save_setting("pace", seconds / result.requests)
 
 
 def _started_at(process, queue) -> str:
@@ -1053,40 +1463,65 @@ class AllianceApiSync(commands.Cog):
         jobs = queue.get_queued_processes_by_action('api_sync', statuses=('queued', 'active'))
         return jobs[0] if jobs else None
 
-    def queue_sync(self, alliance_id=None) -> str:
+    def _enqueue(self, alliance_id, details) -> str:
         queue = self.bot.get_cog('ProcessQueue')
         if not queue:
             logger.warning("Player Sync: ProcessQueue cog not found, sync not queued")
             return 'unavailable'
         if self.sync_job():
             return 'busy'
-        queue.enqueue('api_sync', PLAYER_SYNC, alliance_id=alliance_id, details={'alliance_id': alliance_id})
-        save_setting("last_queued", datetime.now(timezone.utc))
+        queue.enqueue('api_sync', PLAYER_SYNC, alliance_id=alliance_id, details=details)
         return 'queued'
+
+    def queue_sync(self, alliance_id=None) -> str:
+        status = self._enqueue(alliance_id, {'alliance_id': alliance_id})
+        if status == 'queued':
+            save_setting("last_queued", datetime.now(timezone.utc))
+        return status
+
+    def queue_troop_check(self, alliance_id=None) -> str:
+        status = self._enqueue(alliance_id, {'alliance_id': alliance_id, 'troops': True})
+        if status == 'queued' and alliance_id is None:
+            save_setting("troop_queued", datetime.now(timezone.utc))
+        return status
 
     @tasks.loop(minutes=5)
     async def schedule_loop(self):
         try:
-            state = await asyncio.to_thread(load_settings, "enabled", "profile", "last_queued", "interval")
-            if not state["enabled"] or missing_for_sync(state["profile"]):
+            state = await asyncio.to_thread(load_settings, "enabled", "profile", "last_queued", "interval",
+                                            "troop_interval", "troop_queued", "troops_checked")
+            if missing_for_sync(state["profile"]):
                 return
-            if is_due(datetime.now(timezone.utc), state["last_queued"], state["interval"]):
+            now = datetime.now(timezone.utc)
+            if state["enabled"] and is_due(now, state["last_queued"], state["interval"]):
                 self.queue_sync()
+            elif troop_due(state, now) and await asyncio.to_thread(troop_targets):
+                self.queue_troop_check()
         except Exception as e:
             logger.warning(f"Player Sync: schedule check failed: {e}")
 
     async def handle_api_sync(self, process):
-        alliance_id = (process.get('details') or {}).get('alliance_id')
+        details = process.get('details') or {}
+        alliance_id, troops = details.get('alliance_id'), bool(details.get('troops'))
         queue = self.bot.get_cog('ProcessQueue')
         started_at = _started_at(process, queue)
+        began = time.monotonic()
         profile, key = await asyncio.to_thread(load_connection)
         names = dict(await asyncio.to_thread(PermissionManager.list_alliances))
         reporter = await asyncio.to_thread(self._sync_log_reporter, names)
         session = self.session()
+        alliance_ids = [alliance_id] if alliance_id else None
+        roster_fetch = None
+        if troops and not alliance_id:
+            alliance_ids = await asyncio.to_thread(troop_targets)
+        elif not troops and roster_ready(profile):
+            roster_fetch = lambda kid, tag: fetch_roster(session, profile, key, kid, tag)
         result = await run_sync(lambda fid: fetch_player(session, profile, key, fid), profile,
-                                alliance_id=alliance_id, queue=queue, started_at=started_at, reporter=reporter)
+                                alliance_ids=alliance_ids, queue=queue, started_at=started_at, reporter=reporter,
+                                fetch_roster=roster_fetch)
         scope = names.get(alliance_id, f"Alliance {alliance_id}") if alliance_id else "All alliances"
-        await asyncio.to_thread(save_setting, "last_run", summary(result, scope))
+        await asyncio.to_thread(save_run, result, scope, troops, troops and not alliance_id,
+                                time.monotonic() - began)
         removed = await self._remove_transfers(result)
         catchups = [fid for fid in result.kingdom_changed if fid not in removed]
         if catchups:
@@ -1095,8 +1530,8 @@ class AllianceApiSync(commands.Cog):
             await reporter.finish(result)
         except Exception as e:
             logger.warning(f"Player Sync: couldn't finish the Sync Log messages: {e}")
-        logger.info(f"Player Sync: {scope}, {result.checked} checked, {result.requests} requests, "
-                    f"stopped={result.stopped}, error={result.error}")
+        logger.info(f"Player Sync: {'troop check' if troops else 'sync'} for {scope}, {result.checked} checked, "
+                    f"{result.requests} requests, stopped={result.stopped}, error={result.error}")
         if result.preempted:
             raise PreemptedException()
 

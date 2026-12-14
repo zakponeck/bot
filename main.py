@@ -9,7 +9,7 @@ import contextlib
 # arena and never frees it, so OCR across many to_thread workers grows RSS until
 # a 512MB container OOM-kills the bot. Must be set before glibc inits, so re-exec
 # once if unset (same PID). Pre-set it to override.
-if sys.platform.startswith("linux") and "MALLOC_ARENA_MAX" not in os.environ:
+if sys.platform.startswith("linux") and "MALLOC_ARENA_MAX" not in os.environ and __name__ == "__main__":
     os.environ["MALLOC_ARENA_MAX"] = "2"
     os.environ.setdefault("MALLOC_TRIM_THRESHOLD_", "131072")
     try:
@@ -1078,6 +1078,11 @@ if __name__ == "__main__":
             if not logger.hasHandlers():
                 logger.addHandler(handler)
 
+        # discord.py's view errors and "heartbeat blocked" warnings, otherwise only on the console
+        discord_logger = logging.getLogger('discord')
+        discord_logger.setLevel(logging.WARNING)
+        discord_logger.addHandler(handlers['bot'])
+
         # Configure root logger with console output only
         root_logger = logging.getLogger()
         root_logger.setLevel(logging.ERROR)  # Only show errors on console
@@ -1321,6 +1326,9 @@ if __name__ == "__main__":
                 ("kingdom_scan_done_at",    "TEXT"),
                 ("avatar_url",              "TEXT"),
                 ("api_synced_at",           "TEXT"),
+                ("infantry_tier",           "INTEGER"),
+                ("lancer_tier",             "INTEGER"),
+                ("marksman_tier",           "INTEGER"),
             ]
             for _col, _typ in _users_columns_to_add:
                 try:
@@ -1496,7 +1504,7 @@ if __name__ == "__main__":
     startup.phase_ok("Database ready")
 
     async def load_cogs():
-        cogs = ["pimp_my_bot", "process_queue", "onnx_lifecycle", "bot_main_menu", "alliance", "alliance_member_operations", "alliance_api_sync", "bot_operations", "alliance_logs", "bot_support", "bot_health", "gift_operations", "alliance_history", "alliance_w_command", "bot_startup", "notification_system", "notification_schedule", "alliance_id_channel", "alliance_channels", "bot_backup", "notification_editor", "notification_templates", "notification_wizard", "attendance", "attendance_report", "attendance_ocr", "minister_schedule", "minister_menu", "minister_archive", "alliance_registration", "bear_track", "tka_oracle", "tka_respaldo_dm"]
+        cogs = ["pimp_my_bot", "process_queue", "onnx_lifecycle", "bot_main_menu", "alliance", "alliance_member_operations", "alliance_api_sync", "bot_operations", "alliance_logs", "bot_support", "bot_health", "gift_operations", "alliance_history", "alliance_w_command", "bot_startup", "notification_system", "notification_schedule", "alliance_id_channel", "alliance_channels", "bot_backup", "notification_editor", "notification_templates", "notification_wizard", "attendance", "attendance_report", "attendance_ocr", "minister_schedule", "minister_menu", "minister_archive", "minister_post", "minister_leaders", "minister_sheet", "alliance_registration", "bear_track", "tka_oracle", "tka_respaldo_dm"]
 
         failed_cogs = []
 
