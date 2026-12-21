@@ -2,8 +2,9 @@
 import pathlib
 
 from cogs.tka_oracle import (
-    _BOARD_LABELS, _PLAYER_BOARDS, _embed_plain_text, _embed_text_len,
-    _facility_line, _power_breakdown_lines, _sanitize_embed,
+    _BOARD_LABELS, _PLAYER_BOARDS, _alliance_trend, _embed_plain_text,
+    _embed_text_len, _facility_line, _latest_king,
+    _power_breakdown_lines, _sanitize_embed, _state_diagnosis,
     _state_health_fields, _card,
 )
 
@@ -53,14 +54,46 @@ def test_facility_line():
 def test_state_health_fields():
     embed = _card("Estado 2087")
     _state_health_fields(embed, {
-        "health": 82, "active_7d": 10, "active_14d": 20, "active_30d": 30,
-        "located": 500, "power_gain_7d": 1234567, "tc_pushers_7d": 4,
+        "health": 82, "active_7d": 400, "active_14d": 450, "active_30d": 480,
+        "located": 500, "player_count": 1000, "power": 100_000_000,
+        "power_gain_7d": 2_000_000, "tc_pushers_7d": 40,
         "power_rank": 12, "activity_rank": 34,
-    })
+        "opened_on": "2024-01-15", "age_days": 700,
+        "gov_power": 5_000_000, "alliance_power": 80_000_000,
+        "alliance_kills": 9_000_000, "troop_power": 30_000_000,
+        "hero_total": 20_000_000, "pet_power": 3_000_000,
+    }, alliance_rows=[{"abbr": "TKA", "score": 40_000_000},
+                      {"abbr": "HTR", "score": 24_000_000},
+                      {"abbr": "HOP", "score": 8_000_000}],
+        king={"name": "Rey", "alliance": "TKA"},
+        meta={"cached_at": 1797411600, "fresh": True})
     names = [f.name for f in embed.fields]
-    assert any("Salud" in n for n in names)
-    assert any("Activos" in n for n in names)
-    assert any("Ganancia" in n for n in names)
+    text = "\n".join(f"{f.name}: {f.value}" for f in embed.fields)
+    assert any("Diagnóstico" in n for n in names)
+    assert "Muy activo" in text and "80.0%" in text
+    assert "escala no publicada" in text
+    assert "Sin subir en 30d" in text and "20 (4.0%" in text
+    assert "+2.04% vs hace 7d" in text
+    assert "2024-01-15" in text and "Frescura" in text
+    assert "👑 Rey [TKA]" in text
+    assert "top 1: 50.0%" in text and "top 3: 90.0%" in text
+    assert "Totales estratégicos" in text and "Tropas" in text
+    assert len(embed.fields) <= 25
+
+
+def test_state_diagnosis_and_king_and_trend():
+    assert "Poco activo" in _state_diagnosis(
+        {"located": 100, "active_7d": 10, "active_30d": 20})
+    assert _state_diagnosis({"located": 0, "active_7d": 0}) == ""
+    history = {"svs": [{"king": None},
+                       {"king": {"name": "Ana", "alliance": "ZUO"}}]}
+    assert _latest_king(history)["name"] == "Ana"
+    rows = [("TKA", 97, 110, 1, 40)]
+    lines, save = _alliance_trend(rows, None, 1_000_000)
+    assert save and "Foto guardada" in lines[0]
+    prev = {"ts": 1_000_000 - 7 * 86400, "rows": {"TKA": [95, 100]}}
+    lines, save = _alliance_trend(rows, prev, 1_000_000)
+    assert save and "95→97 (+2)" in lines[0] and "+10.00%" in lines[0]
 
 
 def test_board_choices_within_discord_limit():

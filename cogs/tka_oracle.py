@@ -3401,26 +3401,187 @@ def _power_breakdown_lines(data) -> list:
         lines.append(f"{label}: **{_power(item.get('value'))}**{suffix}")
     return lines
 
-def _state_health_fields(embed, s: dict) -> None:
-    """Salud/actividad/crecimiento del estado (campos gratis de /states)."""
+def _pct(part, whole) -> str:
+    """Porcentaje legible; '' si no se puede calcular sin inventar."""
+    try:
+        part, whole = float(part), float(whole)
+    except (TypeError, ValueError):
+        return ""
+    if whole <= 0:
+        return ""
+    return f"{part / whole * 100:.1f}%"
+
+
+def _state_diagnosis(s: dict) -> str:
+    """Lectura del bot (no escala oficial de Whiteout Stats).
+
+    Whiteout Stats publica `health` sin escala en su documentación, así
+    que el veredicto sale de lo sí interpretable: qué parte de los jefes
+    en el mapa subió poder/horno en 7 días y cuánto creció el poder.
+    """
+    located = _int0(s.get("located"))
+    active7 = _int0(s.get("active_7d"))
+    if not located or s.get("active_7d") is None:
+        return ""
+    ratio = active7 / located * 100
+    if ratio >= 70:
+        verdict = "🟢 Muy activo"
+    elif ratio >= 50:
+        verdict = "🟢 Activo"
+    elif ratio >= 30:
+        verdict = "🟡 Regular, enfriándose"
+    else:
+        verdict = "🔴 Poco activo"
+    reasons = [f"{ratio:.1f}% de los jefes en el mapa subió poder/horno en 7d"]
+    gain, power = _int0(s.get("power_gain_7d")), _int0(s.get("power"))
+    if s.get("power_gain_7d") is not None and power > gain:
+        reasons.append(f"poder {gain / (power - gain) * 100:+.2f}% en 7d")
+    if s.get("active_30d") is not None:
+        inactive = max(located - _int0(s.get("active_30d")), 0)
+        reasons.append(f"{inactive:,} en el mapa sin subir en 30d "
+                       f"({_pct(inactive, located)})")
+    return f"**{verdict}** — " + " · ".join(reasons) + \
+        "\nLectura del bot: Whiteout Stats no publica la escala de `health`."
+
+
+def _king_text(king) -> str:
+    if not isinstance(king, dict) or not king.get("name"):
+        return ""
+    alliance = f" [{king['alliance']}]" if king.get("alliance") else ""
+    high = " · Alto Rey" if king.get("high_king") else ""
+    return f"👑 {king['name']}{alliance}{high}"
+
+
+def _latest_king(history) -> dict:
+    """Rey/presidente del SvS más reciente que lo traiga; {} si no consta."""
+    for row in ((history or {}).get("svs") or []):
+        if isinstance(row, dict) and isinstance(row.get("king"), dict) \
+                and row["king"].get("name"):
+            return row["king"]
+    return {}
+
+
+def _state_health_fields(embed, s: dict, alliance_rows=None, king=None,
+                         meta=None) -> None:
+    """Salud/actividad/crecimiento del estado (campos gratis de /states).
+
+    No basta el número suelto: se añade diagnóstico, porcentajes sobre
+    jefes en el mapa y registrados, inactivos, crecimiento %, apertura,
+    frescura, gobierno, concentración y totales estratégicos que la API
+    gratuita ya devuelve en la misma respuesta.
+    """
     if not isinstance(s, dict):
         return
+    diagnosis = _state_diagnosis(s)
+    if diagnosis:
+        embed.add_field(name="🩺 Diagnóstico del estado", value=diagnosis,
+                        inline=False)
     if s.get("health") is not None:
-        _field(embed, "❤️ Salud del estado", _num(s.get("health")))
-    activos = [f"{d}d: {_num(s.get('active_'+d+'d'))}" for d in ("7", "14", "30")
-               if s.get("active_" + d + "d") is not None]
+        _field(embed, "❤️ Salud (índice Whiteout Stats)",
+               f"{_num(s.get('health'))} · escala no publicada")
+    located, registered = s.get("located"), s.get("player_count")
+    activos = []
+    for d in ("7", "14", "30"):
+        value = s.get("active_" + d + "d")
+        if value is None:
+            continue
+        pcts = " / ".join(p for p in (_pct(value, located),
+                                      _pct(value, registered)) if p)
+        activos.append(f"{d}d: {_num(value)}" + (f" ({pcts})" if pcts else ""))
     if activos:
-        _field(embed, "👥 Activos (poder/horno subió)", " · ".join(activos))
-    if s.get("located") is not None:
-        _field(embed, "📍 En el mapa", _num(s.get("located")))
-    if s.get("power_gain_7d") is not None:
-        _field(embed, "📈 Ganancia de poder 7d", _power(s.get("power_gain_7d")))
+        _field(embed, "👥 Activos (poder/horno subió)",
+               " · ".join(activos) + "\n% de en el mapa / registrados")
+    if located is not None:
+        extra = _pct(located, registered)
+        _field(embed, "📍 En el mapa",
+               _num(located) + (f" ({extra} de registrados)" if extra else ""))
+    if located is not None and s.get("active_30d") is not None:
+        inactive = max(_int0(located) - _int0(s.get("active_30d")), 0)
+        _field(embed, "💤 Sin subir en 30d",
+               f"{inactive:,} ({_pct(inactive, located)} de en el mapa)")
+    gain, power = s.get("power_gain_7d"), _int0(s.get("power"))
+    if gain is not None:
+        pct = f" ({_int0(gain) / (power - _int0(gain)) * 100:+.2f}% vs hace 7d)" \
+            if power > _int0(gain) else ""
+        _field(embed, "📈 Ganancia de poder 7d", f"{_power(gain)}{pct}")
     if s.get("tc_pushers_7d") is not None:
-        _field(embed, "🔥 Empujando horno 7d", _num(s.get("tc_pushers_7d")))
+        pct = _pct(s.get("tc_pushers_7d"), s.get("active_7d"))
+        _field(embed, "🔥 Empujando horno 7d",
+               _num(s.get("tc_pushers_7d")) +
+               (f" ({pct} de activos 7d)" if pct else ""))
+    ranks = []
     if s.get("power_rank") is not None:
-        _field(embed, "🏆 Rank poder (global)", f"#{_num(s.get('power_rank'))}")
+        ranks.append(f"poder #{_num(s.get('power_rank'))}")
     if s.get("activity_rank") is not None:
-        _field(embed, "🏆 Rank actividad", f"#{_num(s.get('activity_rank'))}")
+        ranks.append(f"actividad #{_num(s.get('activity_rank'))}")
+    if ranks:
+        _field(embed, "🏆 Rank global", " · ".join(ranks))
+    if s.get("opened_on") or s.get("age_days") is not None:
+        opened = str(s.get("opened_on") or "")[:10]
+        age = f"{_num(s.get('age_days'))} días" if s.get("age_days") is not None else ""
+        _field(embed, "🎂 Apertura del estado",
+               " · ".join(x for x in (opened, age) if x))
+    meta = meta if isinstance(meta, dict) else {}
+    freshness = []
+    if meta.get("cached_at"):
+        try:
+            freshness.append(f"datos de <t:{int(float(meta['cached_at']))}:R>")
+        except (TypeError, ValueError):
+            pass
+    if meta.get("fresh") is False:
+        freshness.append("copia guardada, actualización en cola")
+    elif meta.get("fresh") is True:
+        freshness.append("al día (máx. ~1 h de retraso)")
+    if freshness:
+        _field(embed, "🕒 Frescura", " · ".join(freshness))
+    gov = []
+    king_txt = _king_text(king)
+    if king_txt:
+        gov.append(king_txt + " (último SvS registrado)")
+    if s.get("gov_power") is not None:
+        gov.append(f"poder de gobierno {_power(s.get('gov_power'))}")
+    if s.get("alliance_power") is not None:
+        gov.append(f"poder en alianzas {_power(s.get('alliance_power'))}")
+    if s.get("alliance_kills") is not None:
+        gov.append(f"kills de alianza {_power(s.get('alliance_kills'))}")
+    if gov:
+        embed.add_field(name="👑 Gobierno y alianzas", value=" · ".join(gov),
+                        inline=False)
+    scores = []
+    for row in (alliance_rows or []):
+        if isinstance(row, dict):
+            score = next((row.get(k) for k in _RANK_POWER_KEYS
+                          if row.get(k) is not None), None)
+            if score is not None:
+                scores.append(_int0(score))
+    scores.sort(reverse=True)
+    denominator = _int0(s.get("alliance_power")) or power
+    if scores and denominator:
+        parts = [f"top {n}: {_pct(sum(scores[:n]), denominator)}"
+                 for n in (1, 3, 10) if len(scores) >= n]
+        embed.add_field(
+            name="🏰 Concentración de poder",
+            value=" · ".join(parts) +
+                  " del poder en alianzas" if s.get("alliance_power") else
+                  " · ".join(parts) + " del poder total",
+            inline=False)
+    strategic = []
+    for key, label in (("troop_power", "🪖 Tropas"),
+                       ("hero_total", "🦸 Héroes total"),
+                       ("building_power", "🏠 Edificios"),
+                       ("research_power", "🔬 Investigación"),
+                       ("chief_gear_power", "🛡️ Equipo del jefe"),
+                       ("chief_charm_power", "🔮 Amuletos"),
+                       ("pet_power", "🐾 Mascotas"),
+                       ("master_power", "🎓 Expertos")):
+        value = s.get(key)
+        if value is None and key == "research_power":
+            value = s.get("science_power")
+        if value is not None:
+            strategic.append(f"{label}: {_power(value)}")
+    if strategic:
+        embed.add_field(name="⚔️ Totales estratégicos del estado",
+                        value=" · ".join(strategic), inline=False)
 
 def _facility_line(f: dict) -> str:
     owner = f.get("owner") or {}
@@ -3650,6 +3811,37 @@ def _local_alliance_health():
     mapping = _alliance_map()
     return [(_alliance_tag(a, mapping), int(n), int(total), int(avg), int(furn))
             for a, n, total, avg, furn in rows]
+
+
+def _alliance_trend(rows, prev, now_ts):
+    """(líneas, guardar_foto) comparando con la foto local de hace ~7 días.
+
+    La base local solo trae la foto actual, así que la tendencia se
+    construye guardando una foto en Settings Secrets: la primera vez se
+    guarda y se avisa; con foto de 6+ días se muestra el cambio y se
+    renueva la foto para el siguiente ciclo. Sin foto vieja no se
+    inventa crecimiento.
+    """
+    current = {tag: [int(n), int(total)] for tag, n, total, _a, _f in rows}
+    if not isinstance(prev, dict) or not prev.get("rows"):
+        return (["📸 Foto guardada hoy; la tendencia saldrá al comparar "
+                 "dentro de ~7 días."], True)
+    age_days = (now_ts - float(prev.get("ts") or now_ts)) / 86400
+    if age_days < 6:
+        return ([f"📸 Foto de hace {age_days:.1f} días; tendencia completa "
+                 f"a los ~7 días."], False)
+    lines = []
+    for tag, (n, total) in current.items():
+        old = (prev.get("rows") or {}).get(tag)
+        if not old:
+            lines.append(f"**[{tag}]** nueva en la foto · {n} miembros · "
+                         f"{_power(total)}")
+            continue
+        old_n, old_total = int(old[0]), int(old[1])
+        pct = f" ({(total - old_total) / old_total * 100:+.2f}%)" if old_total else ""
+        lines.append(f"**[{tag}]** miembros {old_n}→{n} ({n - old_n:+d}) · "
+                     f"poder {_power(old_total)}→{_power(total)}{pct}")
+    return (lines, True)
 
 def _weekly_local_counts(days=7):
     """Conteos locales medibles de la semana; {} si la DB no está."""
@@ -4292,8 +4484,6 @@ class TkaOracle(commands.Cog):
             _field(embed, _t(lang, "f_total_power"), _power(s.get("power")))
             _field(embed, _t(lang, "f_total_kills"), _power(s.get("kills")))
             _field(embed, _t(lang, "f_avg_power"), _power(s.get("avg_power")))
-            _field(embed, _t(lang, "f_state_age"), _t(lang, "f_days", n=s.get('age_days', '—')))
-            _state_health_fields(embed, s)
             # 2) Tops por separado, con el endpoint documentado
             # GET /v1/states/{kid}/ranks?board=...&limit=10. Primero se
             # aprovecha `boards` si venía en la respuesta del paso 1;
@@ -4312,15 +4502,22 @@ class TkaOracle(commands.Cog):
                     rows_by_key[key] = filas
                 else:
                     missing.append(key)
-            if missing:
-                results = await asyncio.gather(
-                    *(self._get(f"/states/{kid}/ranks", {"board": key, "limit": 10})
-                      for key in missing),
-                    return_exceptions=True,
-                )
-                for key, result in zip(missing, results):
-                    if isinstance(result, tuple) and len(result) == 2 and result[0] == 200:
-                        rows_by_key[key] = _rows_from(result[1])
+            # Rey/presidente: endpoint gratuito /svs/history, en paralelo
+            # con los tops y con caché; si falla, la tarjeta sale igual.
+            calls = [self._get(f"/states/{kid}/ranks",
+                               {"board": key, "limit": 10}) for key in missing]
+            calls.append(self._get(f"/states/{kid}/svs/history"))
+            results = await asyncio.gather(*calls, return_exceptions=True)
+            for key, result in zip(missing, results):
+                if isinstance(result, tuple) and len(result) == 2 and result[0] == 200:
+                    rows_by_key[key] = _rows_from(result[1])
+            king = {}
+            if results and isinstance(results[-1], tuple) \
+                    and len(results[-1]) == 2 and results[-1][0] == 200:
+                king = _latest_king(results[-1][1])
+            _state_health_fields(
+                embed, s, alliance_rows=rows_by_key.get("alliance_power"),
+                king=king, meta=data)
             for titulo, key in wanted:
                 lineas = _rank_lines(rows_by_key.get(key) or [])
                 embed.add_field(
@@ -4568,7 +4765,7 @@ class TkaOracle(commands.Cog):
             _field(embed, "👥 Jugadores (estado 2087)", _num(s.get("player_count")))
             _field(embed, "🏰 Alianzas (estado 2087)", _num(s.get("alliance_count")))
             _field(embed, "⚡ Poder total (estado 2087)", _power(s.get("power")))
-            _state_health_fields(embed, s)
+            _state_health_fields(embed, s, meta=data)
         _field(embed, "🤖 Jugadores rastreados por el bot", total)
         if by_state:
             embed.add_field(
@@ -5269,15 +5466,40 @@ class TkaOracle(commands.Cog):
         if page == "salud":
             embed = _card("❤️ Salud de alianzas")
             rows = await asyncio.to_thread(_local_alliance_health)
+            (status, data), (hstatus, history) = await asyncio.gather(
+                self._get(f"/states/{DEFAULT_KID}"),
+                self._get(f"/states/{DEFAULT_KID}/svs/history"),
+                return_exceptions=False)
+            s = data.get("state", data) if status == 200 \
+                and isinstance(data, dict) else {}
             if rows:
+                state_power = _int0(s.get("power"))
                 embed.add_field(name="Nuestras alianzas (base local del bot)",
                                 value="\n".join(
-                                    f"**[{tag}]** {n} miembros · poder {_power(total)} · "
-                                    f"medio {_power(avg)} · horno máx {_furnace(furn)}"
+                                    f"**[{tag}]** {n} miembros · poder {_power(total)}"
+                                    + (f" ({_pct(total, state_power)} del estado)"
+                                       if state_power else "")
+                                    + f" · medio {_power(avg)} · horno máx {_furnace(furn)}"
                                     for tag, n, total, avg, furn in rows), inline=False)
-            status, data = await self._get(f"/states/{DEFAULT_KID}")
-            if status == 200 and isinstance(data, dict):
-                _state_health_fields(embed, data.get("state", data))
+                now_ts = datetime.now(timezone.utc).timestamp()
+                try:
+                    prev = json.loads(_secrets_config_get(
+                        "alliance_health_snapshot", "") or "null")
+                except (ValueError, TypeError):
+                    prev = None
+                trend, save = _alliance_trend(rows, prev, now_ts)
+                if save:
+                    _secrets_config_set("alliance_health_snapshot", json.dumps({
+                        "ts": now_ts,
+                        "rows": {tag: [n, total]
+                                 for tag, n, total, _a, _f in rows}}))
+                if trend:
+                    embed.add_field(name="📈 Tendencia ~7d (foto local)",
+                                    value="\n".join(trend), inline=False)
+            if s:
+                _state_health_fields(
+                    embed, s, meta=data,
+                    king=_latest_king(history) if hstatus == 200 else {})
             else:
                 embed.add_field(name="Estado 2087", value="Sin datos de Whiteout Stats ahora.", inline=False)
             return embed
@@ -5648,7 +5870,7 @@ class TkaOracle(commands.Cog):
                 inline=False)
         status, data = await self._get(f"/states/{DEFAULT_KID}")
         if status == 200 and isinstance(data, dict):
-            _state_health_fields(embed, data.get("state", data))
+            _state_health_fields(embed, data.get("state", data), meta=data)
         status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
                                        {"vulnerable": "true"})
         if status == 200 and isinstance(data, dict):
