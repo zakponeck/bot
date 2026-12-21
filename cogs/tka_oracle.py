@@ -85,6 +85,8 @@ I18N = {
         "err_frosty_x": "{what} es un dato de pago en Whiteout Stats (plan Frosty, $4 al mes). Con la llave gratis no me lo dan, así que no lo voy a inventar. Si algún día se contrata Frosty, este mismo comando lo mostrará solo.",
         "err_generic_t": "No se pudo armar la tarjeta",
         "err_generic_x": "Algo falló al leer los datos de Whiteout Stats. Inténtalo de nuevo en un minuto; si sigue pasando, avisa.",
+        "err_timeout_t": "Whiteout Stats tardó demasiado",
+        "err_timeout_x": "La consulta pasó de 30 segundos y la cancelé para no dejarte esperando. Inténtalo de nuevo en un minuto.",
         "err_not_found_t": "No lo encontré",
         "err_key_t": "La llave no fue aceptada",
         "err_key_x": "Whiteout Stats rechazó la llave guardada en Player Sync. Revísala en **/settings → Player Sync → API Key** y vuelve a guardarla.",
@@ -234,6 +236,8 @@ I18N = {
         "err_frosty_x": "{what} is paid data in Whiteout Stats (Frosty plan, $4/month). The free key does not give it to me, so I will not make it up. If Frosty is ever bought, this same command will show it on its own.",
         "err_generic_t": "Could not build the card",
         "err_generic_x": "Something failed while reading Whiteout Stats data. Try again in a minute; if it keeps happening, let us know.",
+        "err_timeout_t": "Whiteout Stats took too long",
+        "err_timeout_x": "The lookup exceeded 30 seconds and was cancelled so it would not hang. Try again in a minute.",
         "err_not_found_t": "Not found",
         "err_key_t": "The key was not accepted",
         "err_key_x": "Whiteout Stats rejected the key saved in Player Sync. Check it in **/settings → Player Sync → API Key** and save it again.",
@@ -383,6 +387,8 @@ I18N = {
         "err_frosty_x": "{what} to płatne dane w Whiteout Stats (plan Frosty, 4 $ miesięcznie). Darmowy klucz mi ich nie daje, więc nie będę ich wymyślać. Jeśli Frosty zostanie kiedyś wykupione, ta sama komenda pokaże je sama.",
         "err_generic_t": "Nie udało się utworzyć karty",
         "err_generic_x": "Coś poszło nie tak podczas odczytu danych Whiteout Stats. Spróbuj ponownie za minutę; jeśli problem będzie się powtarzał, daj znać.",
+        "err_timeout_t": "Whiteout Stats trwało zbyt długo",
+        "err_timeout_x": "Zapytanie przekroczyło 30 sekund i zostało anulowane. Spróbuj ponownie za minutę.",
         "err_not_found_t": "Nie znaleziono",
         "err_key_t": "Klucz nie został zaakceptowany",
         "err_key_x": "Whiteout Stats odrzuciło klucz zapisany w Player Sync. Sprawdź go w **/settings → Player Sync → API Key** i zapisz ponownie.",
@@ -645,7 +651,11 @@ HELP_BODY = {
         "• **/estado** `estado` — resumen del estado y sus tops\n"
         "• **/prep** `estado` — SvS: próxima batalla con cuenta atrás (el detalle por día necesita Frosty $4/mes)\n"
         "• **/find** `Zakponeck` — coordenadas y escudo de un jugador\n"
-        "• **/leaderboard** `estado` — top 10 de jugadores por poder\n"
+        "• **/leaderboard** `estado` `tablero` — top 10 de jugadores: poder, mascotas, expertos, laberinto…\n"
+        "• **/poder** `jugador` — desglose de poder (tropas, edificios, héroes, equipo, mascotas, expertos)\n"
+        "• **/instalaciones** `estado` `filtro` — instalaciones vulnerables, dueño, buff y coordenadas\n"
+        "• **/svs-historial** `estado` — historial SvS gratis: preparación, castillo, rivales y rey\n"
+        "• **/api-uso** — saldo de consultas Whiteout Stats (no gasta cuota)\n"
         "• **/top** `estado` — top 10 de alianzas por poder\n"
         "• **/pulse** — resumen de tu estado y de la base del bot\n"
         "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
@@ -669,7 +679,11 @@ HELP_BODY = {
         "• **/estado** `state` — state summary and its leaderboards\n"
         "• **/prep** `state` — SvS: next battle with countdown (daily detail needs Frosty $4/month)\n"
         "• **/find** `Zakponeck` — a player's coordinates and shield\n"
-        "• **/leaderboard** `state` — top 10 players by power\n"
+        "• **/leaderboard** `state` `board` — top 10 players: power, pets, experts, labyrinth…\n"
+        "• **/poder** `player` — power breakdown (troops, buildings, heroes, gear, pets, experts)\n"
+        "• **/instalaciones** `state` `filter` — vulnerable facilities, owner, buff and coordinates\n"
+        "• **/svs-historial** `state` — free SvS history: prep, castle, opponents and king\n"
+        "• **/api-uso** — Whiteout Stats request balance (does not spend quota)\n"
         "• **/top** `state` — top 10 alliances by power\n"
         "• **/pulse** — summary of your state and the bot's database\n"
         "• **/transfers** — what we actually know about transfers (no invented dates)\n"
@@ -693,7 +707,11 @@ HELP_BODY = {
         "• **/estado** `stan` — podsumowanie stanu i jego rankingi\n"
         "• **/prep** `stan` — SvS: następna bitwa z odliczaniem (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
         "• **/find** `Zakponeck` — współrzędne i tarcza gracza\n"
-        "• **/leaderboard** `stan` — top 10 graczy według mocy\n"
+        "• **/leaderboard** `stan` `tablica` — top 10 graczy: moc, zwierzaki, eksperci, labirynt…\n"
+        "• **/poder** `gracz` — podział mocy (oddziały, budynki, bohaterowie, ekwipunek, zwierzaki, eksperci)\n"
+        "• **/instalaciones** `stan` `filtr` — podatne instalacje, właściciel, buff i współrzędne\n"
+        "• **/svs-historial** `stan` — darmowa historia SvS: przygotowanie, zamek, rywale i król\n"
+        "• **/api-uso** — saldo zapytań Whiteout Stats (nie zużywa limitu)\n"
         "• **/top** `stan` — top 10 sojuszy według mocy\n"
         "• **/pulse** — podsumowanie twojego stanu i bazy bota\n"
         "• **/transfers** — to, co naprawdę wiemy o transferach (bez wymyślonych dat)\n"
@@ -2670,16 +2688,27 @@ _FACTOR_LABEL = {
 }
 
 
-def _always_reply(fn):
+def _always_reply(fn=None, *, timeout=90):
     """Red de seguridad para todos los comandos: si algo se rompe DESPUÉS
     del defer (una forma de la API que no esperábamos, un valor raro...),
     el bot manda un mensaje de error en español en vez de quedarse en
     "pensando..." para siempre. Probado: discord.py conserva los
     parámetros del comando porque se preserva __signature__."""
+    if fn is None:
+        return lambda f: _always_reply(f, timeout=timeout)
     @functools.wraps(fn)
     async def wrapper(self, interaction, *args, **kwargs):
         try:
-            return await fn(self, interaction, *args, **kwargs)
+            return await asyncio.wait_for(
+                fn(self, interaction, *args, **kwargs), timeout=timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            logger.warning("TKA Oracle: /%s timeout %ss", fn.__name__, timeout)
+            try:
+                lang = self._lang(interaction)
+            except Exception:
+                lang = "es"
+            await self._send(interaction, _error_embed(
+                _t(lang, "err_timeout_t"), _t(lang, "err_timeout_x"), lang))
         except Exception as exc:
             logger.exception("TKA Oracle: /%s falló: %s", fn.__name__, exc)
             try:
@@ -3228,6 +3257,97 @@ def _restore_write_marker(channel_id: int | None, message_id: int | None) -> Non
 # --- Cog ----------------------------------------------------------------------
 
 
+
+# --- Paquete gratis Whiteout Stats (2026-12-21) ------------------------------
+# Endpoints documentados en https://api.whiteoutstats.com/ y gratuitos con
+# cualquier llave: /usage, /players/{id}/stats, /states/{kid} (salud y
+# actividad), /states/{kid}/ranks?board=..., /states/{kid}/facilities y
+# /states/{kid}/svs/history. Eventos del estado, SvS en vivo/puntos/ranks
+# son Frosty; no hay endpoint de event scores (Officer/Armament/Brothers/
+# King) ni de ventana de transfers en la API documentada.
+
+_POWER_STATS = (
+    ("troop_power", "🪖 Tropas"), ("building_power", "🏠 Edificios"),
+    ("research_power", "🔬 Investigación"), ("hero_power", "🦸 Héroes"),
+    ("hero_gear_power", "⚙️ Equipo de héroe"),
+    ("hero_total_power", "🦸 Héroes total"),
+    ("chief_gear_power", "🛡️ Equipo del jefe"),
+    ("chief_charm_power", "🔮 Amuletos del jefe"),
+    ("pet_power", "🐾 Mascotas"), ("expert_power", "🎓 Expertos"),
+)
+
+_BOARD_LABELS = {
+    "alliance_power": "Poder de alianza", "alliance_kills": "Kills de alianza",
+    "personal_power": "Poder personal", "kills": "Kills", "furnace": "Horno",
+    "rebel_conquest": "Conquista rebelde", "single_hero": "Héroe individual",
+    "hero_total": "Héroes total", "troop_power": "Poder de tropas",
+    "building_power": "Poder de edificios", "research_power": "Investigación",
+    "hero_no_equip": "Héroes sin equipo", "hero_equip": "Héroes con equipo",
+    "chief_gear": "Equipo del jefe", "chief_charm": "Amuletos del jefe",
+    "pet_power": "Mascotas", "island_prosperity": "Prosperidad de isla",
+    "migrant_score": "Migrante / transfer", "labyrinth": "Laberinto",
+    "land_of_heroes": "Tierra de héroes", "cave_of_monsters": "Cueva de monstruos",
+    "charm_mine": "Mina de amuletos", "research_center": "Centro de investigación",
+    "gear_forge": "Forja de equipo", "gaia_heart": "Corazón de Gaia",
+    "master_power": "Expertos / maestros",
+}
+_PLAYER_BOARDS = [k for k in _BOARD_SLUGS if not k.startswith("alliance_")]
+
+def _power_breakdown_lines(data) -> list:
+    """Líneas del desglose /players/{id}/stats; [] si aún no hay stats."""
+    stats = (data or {}).get("stats") if isinstance(data, dict) else None
+    if not isinstance(stats, dict):
+        return []
+    lines = []
+    for key, label in _POWER_STATS:
+        item = stats.get(key)
+        if not isinstance(item, dict) or item.get("value") is None:
+            continue
+        rank = item.get("rank")
+        suffix = f" · #{_num(rank)} en el estado" if rank else ""
+        lines.append(f"{label}: **{_power(item.get('value'))}**{suffix}")
+    return lines
+
+def _state_health_fields(embed, s: dict) -> None:
+    """Salud/actividad/crecimiento del estado (campos gratis de /states)."""
+    if not isinstance(s, dict):
+        return
+    if s.get("health") is not None:
+        _field(embed, "❤️ Salud del estado", _num(s.get("health")))
+    activos = [f"{d}d: {_num(s.get('active_'+d+'d'))}" for d in ("7", "14", "30")
+               if s.get("active_" + d + "d") is not None]
+    if activos:
+        _field(embed, "👥 Activos (poder/horno subió)", " · ".join(activos))
+    if s.get("located") is not None:
+        _field(embed, "📍 En el mapa", _num(s.get("located")))
+    if s.get("power_gain_7d") is not None:
+        _field(embed, "📈 Ganancia de poder 7d", _power(s.get("power_gain_7d")))
+    if s.get("tc_pushers_7d") is not None:
+        _field(embed, "🔥 Empujando horno 7d", _num(s.get("tc_pushers_7d")))
+    if s.get("power_rank") is not None:
+        _field(embed, "🏆 Rank poder (global)", f"#{_num(s.get('power_rank'))}")
+    if s.get("activity_rank") is not None:
+        _field(embed, "🏆 Rank actividad", f"#{_num(s.get('activity_rank'))}")
+
+def _facility_line(f: dict) -> str:
+    owner = f.get("owner") or {}
+    dueno = f"[{owner.get('abbr')}]" if owner.get("abbr") else "sin dueño"
+    buff = f.get("buff") or {}
+    buff_txt = ""
+    if buff.get("name"):
+        buff_txt = f" · {buff['name']}" + (f" +{buff['pct']}%" if buff.get("pct") is not None else "")
+    estado = {"protected": "🛡️ protegida", "vulnerable": "⚔️ VULNERABLE",
+              "capturing": "⏳ en captura", "unoccupied": "⚪ desocupada",
+              "locked": "🔒 bloqueada"}.get(f.get("state"), f.get("state") or "?")
+    tiempo = ""
+    if f.get("end_time"):
+        tiempo = f" · termina <t:{int(f['end_time'])}:R>"
+    elif f.get("time_remaining_s") is not None:
+        tiempo = f" · quedan {_fmt_seconds(f['time_remaining_s']) or f['time_remaining_s']}"
+    return (f"**{f.get('name') or 'Instalación'}** ({f.get('x')}, {f.get('y')}) — "
+            f"{dueno} · {estado}{tiempo}{buff_txt}")
+
+
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
 
@@ -3325,13 +3445,13 @@ class TkaOracle(commands.Cog):
 
     # -- HTTP con caché y respeto al límite --
 
-    async def _get(self, path: str, params: dict | None = None):
+    async def _get(self, path: str, params: dict | None = None, no_cache: bool = False):
         """Devuelve (status, json). status 0 = sin llave; 429/503 ya mapeados."""
         key = await self._key()
         if not key:
             return 0, None
         cache_key = f"{path}?{sorted((params or {}).items())}"
-        hit = self._cache.get(cache_key)
+        hit = None if no_cache else self._cache.get(cache_key)
         if hit and time.monotonic() - hit[0] < CACHE_TTL:
             return hit[1], hit[2]
         # El lock solo ordena el límite de 1,1 s entre consultas: se reserva
@@ -3359,7 +3479,7 @@ class TkaOracle(commands.Cog):
             return 503, None
         if status == 429:
             return 429, None
-        if status in (200, 202, 401, 403, 404):
+        if not no_cache and status in (200, 202, 401, 403, 404):
             self._cache[cache_key] = (time.monotonic(), status, data)
         return status, data
 
@@ -3479,7 +3599,7 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="jugador", description="Tarjeta estilo Oracle: poder, horno, kills, laberinto, transfer, ranks y alianza.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
-    @_always_reply
+    @_always_reply(timeout=30)
     async def jugador(self, interaction: discord.Interaction, jugador: str):
         await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
@@ -3487,8 +3607,9 @@ class TkaOracle(commands.Cog):
         if error:
             await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
             return
-        status, data = await self._get(
-            f"/players/{fid}", {"include": "base,heroes,ranks,chief_gear,troops"}
+        (status, data), (_st_stats, stats_data) = await asyncio.gather(
+            self._get(f"/players/{fid}", {"include": "base,ranks,chief_gear,troops"}),
+            self._get(f"/players/{fid}/stats"),
         )
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(
@@ -3551,6 +3672,9 @@ class TkaOracle(commands.Cog):
             value=gear_text if gear_text else _t(lang, "gear_unavailable"),
             inline=False,
         )
+        breakdown = _power_breakdown_lines(stats_data if _st_stats == 200 else None)
+        if breakdown:
+            embed.add_field(name="⚡ Desglose de poder", value="\n".join(breakdown), inline=False)
         embed.add_field(name=_t(lang, "f_fid"), value=f"`{p.get('fid', fid)}`", inline=False)
         if note:
             embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
@@ -3721,6 +3845,7 @@ class TkaOracle(commands.Cog):
             _field(embed, _t(lang, "f_total_kills"), _power(s.get("kills")))
             _field(embed, _t(lang, "f_avg_power"), _power(s.get("avg_power")))
             _field(embed, _t(lang, "f_state_age"), _t(lang, "f_days", n=s.get('age_days', '—')))
+            _state_health_fields(embed, s)
             # 2) Tops por separado, con el endpoint documentado
             # GET /v1/states/{kid}/ranks?board=...&limit=10. Primero se
             # aprovecha `boards` si venía en la respuesta del paso 1;
@@ -3875,19 +4000,22 @@ class TkaOracle(commands.Cog):
 
     # -- /leaderboard --
 
-    @app_commands.command(name="leaderboard", description="Top 10 de jugadores por poder de un estado (por defecto, el del bot).")
-    @app_commands.describe(kid="Número del estado")
+    @app_commands.command(name="leaderboard", description="Top 10 de jugadores de un estado: poder, mascotas, expertos, laberinto y más tableros.")
+    @app_commands.describe(kid="Número del estado", tablero="Qué tablero mostrar (por defecto poder personal)")
+    @app_commands.choices(tablero=[app_commands.Choice(name=_BOARD_LABELS[k], value=k) for k in _PLAYER_BOARDS])
     @_always_reply
-    async def leaderboard(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
+    async def leaderboard(self, interaction: discord.Interaction, kid: int = DEFAULT_KID, tablero: str = "personal_power"):
         await interaction.response.defer(thinking=True)
+        if tablero not in _PLAYER_BOARDS:
+            tablero = "personal_power"
         status, data = await self._get(
-            f"/states/{kid}/ranks", {"board": "personal_power", "limit": 10}
+            f"/states/{kid}/ranks", {"board": tablero, "limit": 10}
         )
         if status != 200 or not isinstance(data, dict):
-            await self._send(interaction, self._api_error(status, f"el tablero de poder del estado {kid}"))
+            await self._send(interaction, self._api_error(status, f"el tablero {_BOARD_LABELS.get(tablero, tablero)} del estado {kid}"))
             return
         rows = _rows_from(data)
-        embed = _card(f"Top 10 por poder — Estado {kid}")
+        embed = _card(f"Top 10 {_BOARD_LABELS.get(tablero, tablero)} — Estado {kid}")
         lineas = _rank_lines(rows)
         if lineas:
             embed.add_field(
@@ -3901,19 +4029,25 @@ class TkaOracle(commands.Cog):
 
     # -- /top --
 
-    @app_commands.command(name="top", description="Top 10 de alianzas por poder de un estado (por defecto, el del bot).")
-    @app_commands.describe(kid="Número del estado")
+    @app_commands.command(name="top", description="Top 10 de alianzas de un estado, por poder o por kills.")
+    @app_commands.describe(kid="Número del estado", tablero="Poder o kills de alianza")
+    @app_commands.choices(tablero=[
+        app_commands.Choice(name="Poder de alianza", value="alliance_power"),
+        app_commands.Choice(name="Kills de alianza", value="alliance_kills"),
+    ])
     @_always_reply
-    async def top(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
+    async def top(self, interaction: discord.Interaction, kid: int = DEFAULT_KID, tablero: str = "alliance_power"):
         await interaction.response.defer(thinking=True)
+        if tablero not in ("alliance_power", "alliance_kills"):
+            tablero = "alliance_power"
         status, data = await self._get(
-            f"/states/{kid}/ranks", {"board": "alliance_power", "limit": 10}
+            f"/states/{kid}/ranks", {"board": tablero, "limit": 10}
         )
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"el tablero de alianzas del estado {kid}"))
             return
         rows = _rows_from(data)
-        embed = _card(f"Top 10 alianzas por poder — Estado {kid}")
+        embed = _card(f"Top 10 {_BOARD_LABELS.get(tablero, tablero)} — Estado {kid}")
         lineas = _rank_lines(rows)
         if lineas:
             embed.add_field(
@@ -3986,6 +4120,7 @@ class TkaOracle(commands.Cog):
             _field(embed, "👥 Jugadores (estado 2087)", _num(s.get("player_count")))
             _field(embed, "🏰 Alianzas (estado 2087)", _num(s.get("alliance_count")))
             _field(embed, "⚡ Poder total (estado 2087)", _power(s.get("power")))
+            _state_health_fields(embed, s)
         _field(embed, "🤖 Jugadores rastreados por el bot", total)
         if by_state:
             embed.add_field(
@@ -4515,6 +4650,138 @@ class TkaOracle(commands.Cog):
     @namewatch.autocomplete("jugador")
     async def _namewatch_autocomplete(self, interaction: discord.Interaction, current: str):
         return await self._jugador_autocomplete(interaction, current)
+
+    # -- /poder, /instalaciones, /svs-historial, /api-uso (gratis) --
+
+    @app_commands.command(name="poder", description="Desglose de poder de un jugador: tropas, edificios, héroes, equipo, mascotas, expertos.")
+    @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply(timeout=60)
+    async def poder(self, interaction: discord.Interaction, jugador: str):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        fid, error, note = await self._resolve_fid(jugador, lang)
+        if error:
+            await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
+            return
+        status, data = await self._get(f"/players/{fid}/stats", {"wait": 20})
+        if status != 200 or not isinstance(data, dict):
+            await self._send(interaction, self._api_error(status, f"el desglose de poder de `{fid}`", lang))
+            return
+        lines = _power_breakdown_lines(data)
+        embed = _card(f"⚡ Desglose de poder — {data.get('nick_name') or fid} • Estado {data.get('kid', '—')}", lang=lang)
+        if lines:
+            embed.description = "\n".join(lines)
+            embed.add_field(name="ℹ️", value="El rango es la posición en su estado en cada apartado. "
+                            "Héroes total = héroes + equipo de héroe.", inline=False)
+        else:
+            embed.description = ("Whiteout Stats todavía no ha recogido el desglose de este jugador; "
+                                 "la consulta ya quedó en cola. Inténtalo de nuevo en unos minutos.")
+        if note:
+            embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+        await self._send(interaction, embed)
+
+    @poder.autocomplete("jugador")
+    async def _poder_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    @app_commands.command(name="instalaciones", description="Instalaciones del estado: vulnerables, dueño, buff, coordenadas y tiempo restante.")
+    @app_commands.describe(kid="Número del estado", filtro="Qué instalaciones mostrar")
+    @app_commands.choices(filtro=[
+        app_commands.Choice(name="Vulnerables ahora", value="vulnerables"),
+        app_commands.Choice(name="Nivel 3-4", value="nivel34"),
+        app_commands.Choice(name="De TKA / ZUO / tka", value="nuestras"),
+        app_commands.Choice(name="Todas (resumen)", value="todas"),
+    ])
+    @_always_reply(timeout=60)
+    async def instalaciones(self, interaction: discord.Interaction, kid: int = DEFAULT_KID, filtro: str = "vulnerables"):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        params = {"wait": 5}
+        if filtro == "vulnerables":
+            params["vulnerable"] = "true"
+        elif filtro == "nivel34":
+            params["level"] = "3,4"
+        status, data = await self._get(f"/states/{kid}/facilities", params)
+        if status != 200 or not isinstance(data, dict):
+            await self._send(interaction, self._api_error(status, f"las instalaciones del estado {kid}", lang))
+            return
+        facs = [f for f in (data.get("facilities") or []) if isinstance(f, dict)]
+        if filtro == "nuestras":
+            facs = [f for f in facs if ((f.get("owner") or {}).get("abbr") or "") in ("TKA", "ZUO", "tka")]
+        # Vulnerables primero, luego por nivel y fin de protección.
+        facs.sort(key=lambda f: (0 if f.get("is_vulnerable") or f.get("state") == "vulnerable" else 1,
+                                 -_int0(f.get("level")), _int0(f.get("end_time")) or 9999999999))
+        embed = _card(f"🏰 Instalaciones — Estado {kid}", lang=lang)
+        if not facs:
+            embed.description = "Ninguna instalación coincide con ese filtro ahora mismo."
+        else:
+            # Discord: máx 1024 caracteres por campo; se parte en campos.
+            lines = [_facility_line(f) for f in facs[:30]]
+            chunk, n = [], 1
+            for line in lines:
+                if sum(len(x) + 1 for x in chunk) + len(line) > 1000 and chunk:
+                    embed.add_field(name=f"Instalaciones ({n})", value="\n".join(chunk), inline=False)
+                    chunk, n = [], n + 1
+                chunk.append(line[:1000])
+            if chunk and len(embed.fields) < 24:
+                embed.add_field(name=f"Instalaciones ({n})", value="\n".join(chunk), inline=False)
+            if len(facs) > 30:
+                embed.add_field(name="ℹ️", value=f"Se muestran 30 de {len(facs)}; usa el filtro vulnerables o nivel 3-4 para acotar.", inline=False)
+        await self._send(interaction, embed)
+
+    @app_commands.command(name="svs-historial", description="Historial SvS gratuito: preparación, castillo, rivales, rey/presidente y puntos registrados.")
+    @app_commands.describe(kid="Número del estado")
+    @_always_reply(timeout=60)
+    async def svs_historial(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
+        await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        status, data = await self._get(f"/states/{kid}/svs/history")
+        if status != 200 or not isinstance(data, dict):
+            await self._send(interaction, self._api_error(status, f"el historial SvS del estado {kid}", lang))
+            return
+        embed = _card(f"⚔️ Historial SvS — Estado {kid}", lang=lang)
+        _field(embed, "📊 Preparación", f"Ganadas {_num(data.get('prep_won'))} · Perdidas {_num(data.get('prep_lost'))}")
+        _field(embed, "🏰 Castillo", f"Tomados {_num(data.get('castle_won'))} · Perdidos {_num(data.get('castle_lost'))} · Retenidos {_num(data.get('castle_held'))}")
+        lines = []
+        for row in (data.get("svs") or [])[:10]:
+            if not isinstance(row, dict):
+                continue
+            fecha = str(row.get("date") or "")[:10] or "—"
+            rival = f"vs #{row['opponent']}" if row.get("opponent") else "rival desconocido"
+            prep = {"won": "prep ✅", "lost": "prep ❌"}.get(row.get("prep"), "prep —")
+            castillo = {"won": "castillo ✅ tomado", "lost": "castillo ❌ perdido",
+                        "held": "castillo 🛡️ retenido"}.get(row.get("castle"),
+                        "castillo ⏳ pendiente" if row.get("pending") else "castillo —")
+            puntos = ""
+            if row.get("prep_score") is not None and row.get("opponent_prep_score") is not None:
+                puntos = f" · {_power(row['prep_score'])}–{_power(row['opponent_prep_score'])}"
+            rey = row.get("king") or {}
+            rey_txt = f" · 👑 {rey.get('name')}" + (f" [{rey['alliance']}]" if rey.get("alliance") else "") if rey.get("name") else ""
+            temporada = f"T{row['season']} " if row.get("season") else ""
+            lines.append(f"**{temporada}{fecha}** {rival} — {prep}, {castillo}{puntos}{rey_txt}")
+        embed.add_field(name="Últimos SvS", value="\n".join(lines) if lines else "Sin SvS registrados.", inline=False)
+        embed.add_field(name="ℹ️", value="Historial gratuito. El SvS en vivo (emparejamiento, puntos y rankings de preparación) es Frosty.", inline=False)
+        await self._send(interaction, embed)
+
+    @app_commands.command(name="api-uso", description="Saldo de consultas Whiteout Stats: restantes por minuto/día y reinicio (no gasta cuota).")
+    @_always_reply(timeout=30)
+    async def api_uso(self, interaction: discord.Interaction):
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        lang = self._lang(interaction)
+        status, data = await self._get("/usage", no_cache=True)
+        if status != 200 or not isinstance(data, dict):
+            await self._send(interaction, self._api_error(status, "el uso de la API", lang))
+            return
+        embed = _card("📊 Uso de la API Whiteout Stats", lang=lang)
+        _field(embed, "Plan", "Frosty" if data.get("frosty") else "Gratis")
+        for key, label in (("minute", "Por minuto"), ("daily", "Por día")):
+            bucket = data.get(key) or {}
+            _field(embed, label, f"Quedan **{_num(bucket.get('remaining'))}** de {_num(bucket.get('limit'))} "
+                                 f"(usadas {_num(bucket.get('used'))})\nReinicia: {bucket.get('resets_at') or '—'}")
+        embed.add_field(name="ℹ️", value="El límite es por cuenta de Discord y se comparte entre TKA bot y ORA TKA "
+                        "si usan la misma cuenta. Consultar el uso no gasta cuota.", inline=False)
+        await self._send(interaction, embed)
+
 
     # -- /tka-oracle (ayuda) --
 
