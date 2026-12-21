@@ -91,3 +91,41 @@ def test_compare_breakdown_winners():
     assert "Tropas" in embed.description and "Mascotas" in embed.description
     assert any("Ana: **1**" in f.value and "Beto: **1**" in f.value
                for f in embed.fields)
+
+
+def test_free_package_pages_and_helpers():
+    from cogs.tka_oracle import (
+        _alliance_deep_embed, _facility_timeline_embed,
+        _player_percentile_embed, _ranking_search, _svs_analytics_embed)
+    values = [p[0] for p in _SECRETS_PAGES]
+    for page in ("profunda", "rankings", "percentiles", "svs", "vecinos"):
+        assert page in values
+    members = [{"nick_name": f"P{i}", "power": 1000 - i * 100,
+                "furnace_level": 80, "kills": 10, "alliance_rank": 3,
+                "stats": {"troop_power": {"value": 100}}} for i in range(6)]
+    deep = _alliance_deep_embed("TKA", 2087, members)
+    text = " ".join(f.value for f in deep.fields)
+    assert "Concentración" in " ".join(f.name for f in deep.fields)
+    assert "Tropas" in text
+    rows = [{"nick_name": "Ana", "score": 500, "chief_id": 1},
+            {"nick_name": "Boruta4", "score": 300, "chief_id": 2}]
+    assert _ranking_search(rows, "boruta") == (2, "Boruta4", 300, 200)
+    assert _ranking_search(rows, "2")[0] == 2
+    facs = [{"name": "Lv4", "x": 1, "y": 2, "level": 4, "state": "protected",
+             "owner": {"abbr": "TKA"}, "end_time": 9999999999,
+             "buff": {"name": "Ataque", "pct": 5}}]
+    timeline = _facility_timeline_embed(2087, facs)
+    assert any("Control" in f.name for f in timeline.fields)
+    pct = _player_percentile_embed(
+        "Ana", {"power": 1000, "kills": 500, "ranks": {"power_rank": 10}},
+        {"stats": {"troop_power": {"value": 600, "rank": 5},
+                   "pet_power": {"value": 400, "rank": 50}}},
+        {"player_count": 1000})
+    assert any("Composición" in f.name for f in pct.fields)
+    svs = _svs_analytics_embed(2087, {"svs": [
+        {"prep": "won", "castle": "held", "opponent": 2158,
+         "prep_score": 100, "king": {"name": "Rey"}},
+        {"prep": "won", "castle": "lost", "opponent": 2158,
+         "prep_score": 50}]})
+    stext = " ".join(f.value for f in svs.fields)
+    assert "2158" in stext and "Rey" in stext

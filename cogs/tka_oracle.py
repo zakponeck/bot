@@ -658,7 +658,7 @@ HELP_BODY = {
         "• **/instalaciones** `estado` `filtro` — instalaciones vulnerables, dueño, buff y coordenadas\n"
         "• **/svs-historial** `estado` — historial SvS gratis: preparación, castillo, rivales y rey\n"
         "• **/api-uso** — saldo de consultas Whiteout Stats (no gasta cuota)\n"
-        "• **/settings-secrets** — menú grande (admins): avisos instalaciones, comparar desglose, foto alianza, salud, cuota, historial, watchlist/escudo, resumen y guía\n"
+        "• **/settings-secrets** — menú grande (admins): avisos instalaciones, comparar desglose, foto alianza, salud, cuota, historial, watchlist/escudo, resumen, profunda, rankings 100, percentiles, SvS, vecinos y guía\n"
         "• **/top** `estado` — top 10 de alianzas por poder\n"
         "• **/pulse** — resumen de tu estado y de la base del bot\n"
         "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
@@ -687,7 +687,7 @@ HELP_BODY = {
         "• **/instalaciones** `state` `filter` — vulnerable facilities, owner, buff and coordinates\n"
         "• **/svs-historial** `state` — free SvS history: prep, castle, opponents and king\n"
         "• **/api-uso** — Whiteout Stats request balance (does not spend quota)\n"
-        "• **/settings-secrets** — big menu (admins): facility alerts, breakdown compare, alliance photo, health, quota, history, watchlist/shield, weekly summary and guide\n"
+        "• **/settings-secrets** — big menu (admins): facility alerts, breakdown compare, alliance photo, health, quota, history, watchlist/shield, weekly summary, deep alliance, rankings 100, percentiles, SvS, neighbours and guide\n"
         "• **/top** `state` — top 10 alliances by power\n"
         "• **/pulse** — summary of your state and the bot's database\n"
         "• **/transfers** — what we actually know about transfers (no invented dates)\n"
@@ -3624,6 +3624,11 @@ _SECRETS_PAGES = (
     ("historial", "📈 Historial de poder", "Snapshots y cambio semanal"),
     ("watchlist", "👀 Watchlist", "Jugadores y escudo vigilados"),
     ("resumen", "🗓️ Resumen semanal", "Lo de la semana en una tarjeta"),
+    ("profunda", "🔬 Alianza profunda", "Manual, con aviso de costo"),
+    ("rankings", "🏆 Rankings 100", "Hasta 100 y buscables"),
+    ("percentiles", "📐 Percentiles jugador", "Composición y posición"),
+    ("svs", "⚔️ Analítica SvS", "Historial gratuito analizado"),
+    ("vecinos", "🗺️ Estados vecinos", "Salud y actividad cercanas"),
 )
 _SECRETS_GUIDE = {
     "inicio": ("📖 Guía — Settings Secrets",
@@ -3639,7 +3644,15 @@ _SECRETS_GUIDE = {
                "• **Cuota API**: saldo gratis y alerta si queda poco.\n"
                "• **Historial de poder**: guarda una foto al consultarlo y compara con la de hace ~7 días.\n"
                "• **Watchlist**: vigila nombre, estado, alianza, horno, poder y escudo.\n"
-               "• **Resumen semanal**: tarjeta con lo medible de la semana."),
+               "• **Resumen semanal**: tarjeta con lo medible de la semana.\n"
+               "• **Alianza profunda**: manual con confirmación; mediana, concentración, "
+               "hornos, rangos, escudos y desglose agregado de Whiteout Stats.\n"
+               "• **Rankings 100**: tableros gratuitos hasta 100, con búsqueda.\n"
+               "• **Percentiles jugador**: composición de poder y posición en el estado.\n"
+               "• **Analítica SvS**: victorias, rachas, rivales y reyes del historial gratis.\n"
+               "• **Estados vecinos**: salud/actividad/poder de estados cercanos.\n"
+               "Todo sale de la API gratuita de Whiteout Stats; lo manual solo es "
+               "pulsar el botón y confirmar cuando una consulta gasta cuota."),
     "watchlist": ("👀 Guía — Watchlist y escudo",
                   "Agrega por FID (más exacto) o nombre de TKA/ZUO/tka, máximo 12. "
                   "Revisión cada 30 minutos solo si activas los avisos en un canal.\n\n"
@@ -3798,6 +3811,269 @@ def _compare_breakdown_embed(name1, data1, name2, data2):
                         value=f"{name1}: **{wins1}** · {name2}: **{wins2}**", inline=False)
     return embed
 
+def _member_field(member, *keys):
+    """Campo de un miembro members_base/roster en formas plausibles."""
+    if not isinstance(member, dict):
+        return None
+    sources = [member]
+    for nest in ("player", "base", "chief"):
+        if isinstance(member.get(nest), dict):
+            sources.append(member[nest])
+    for src in sources:
+        for key in keys:
+            if src.get(key) is not None:
+                return src.get(key)
+    return None
+
+
+def _member_stats(member):
+    if not isinstance(member, dict):
+        return {}
+    for src in (member, member.get("player") or {}, member.get("base") or {}):
+        if isinstance(src, dict) and isinstance(src.get("stats"), dict):
+            return src["stats"]
+    return {}
+
+
+def _alliance_deep_embed(tag, kid, members):
+    """Alianza profunda desde members_base (API gratuita, costo por miembro)."""
+    members = [m for m in (members or []) if isinstance(m, dict)]
+    embed = _card(f"🔬 Alianza profunda [{tag}] — Estado {kid}")
+    if not members:
+        embed.description = "Sin miembros en la respuesta de Whiteout Stats."
+        return embed
+    powers = sorted((_int0(_member_field(m, "power", "total_power"))
+                     for m in members), reverse=True)
+    total = sum(powers)
+    median = powers[len(powers) // 2] if len(powers) % 2 else \
+        (powers[len(powers) // 2 - 1] + powers[len(powers) // 2]) // 2
+    _field(embed, "Miembros", len(members))
+    _field(embed, "Poder total", _power(total))
+    _field(embed, "Medio / mediana",
+           f"{_power(total // len(members))} / {_power(median)}")
+    if total:
+        _field(embed, "Concentración",
+               " · ".join(f"top {n}: {_pct(sum(powers[:n]), total)}"
+                          for n in (5, 10) if len(powers) >= n))
+    furnaces, ranks, shields_on, shields_known = {}, {}, 0, 0
+    kills = 0
+    for m in members:
+        f = _furnace(_member_field(m, "furnace_level", "furnace"))
+        furnaces[f] = furnaces.get(f, 0) + 1
+        r = _member_field(m, "alliance_rank", "rank", "role", "office")
+        if r is not None:
+            label = f"R{r}" if str(r).isdigit() else str(r)
+            ranks[label] = ranks.get(label, 0) + 1
+        kills += _int0(_member_field(m, "kills"))
+        player = m.get("player") if isinstance(m.get("player"), dict) else m
+        state, _end = _shield_state(player)
+        if state != "unknown":
+            shields_known += 1
+            shields_on += state == "on"
+    embed.add_field(name="🔥 Hornos", value=" · ".join(
+        f"{k}: {v}" for k, v in sorted(furnaces.items(),
+                                       key=lambda kv: -kv[1])[:8]), inline=False)
+    if ranks:
+        embed.add_field(name="🎖️ Rangos", value=" · ".join(
+            f"{k}: {v}" for k, v in sorted(ranks.items())), inline=False)
+    if kills:
+        _field(embed, "Kills totales", _power(kills))
+        if total:
+            _field(embed, "Kills / poder", f"{kills / total:.3f}")
+    if shields_known:
+        _field(embed, "🛡️ Escudos activos",
+               f"{shields_on}/{shields_known} con dato "
+               f"({_pct(shields_on, shields_known)})")
+    agg = {}
+    for m in members:
+        for key, _label in _POWER_STATS:
+            item = _member_stats(m).get(key)
+            if isinstance(item, dict) and item.get("value") is not None:
+                agg[key] = agg.get(key, 0) + _int0(item.get("value"))
+    if agg:
+        embed.add_field(name="⚔️ Desglose agregado", value=" · ".join(
+            f"{label}: {_power(agg[key])}" for key, label in _POWER_STATS
+            if key in agg), inline=False)
+    ordered = sorted(members, key=lambda m: _int0(
+        _member_field(m, "power", "total_power")), reverse=True)
+    embed.add_field(name="🔝 Más fuertes", value="\n".join(
+        f"**{_member_field(m, 'nick_name', 'name') or '?'}** — "
+        f"{_power(_member_field(m, 'power', 'total_power'))}" for m in ordered[:5]),
+        inline=False)
+    embed.add_field(name="🔻 Más débiles", value="\n".join(
+        f"**{_member_field(m, 'nick_name', 'name') or '?'}** — "
+        f"{_power(_member_field(m, 'power', 'total_power'))}"
+        for m in reversed(ordered[-5:])), inline=False)
+    embed.add_field(name="ℹ️", value="Datos de Whiteout Stats (API gratuita); "
+                    "la consulta costó ~1 diaria por miembro.", inline=False)
+    return embed
+
+
+def _ranking_search(rows, query):
+    """(posición 1-based, nombre, score, brecha_al_de_arriba) o None."""
+    q = (query or "").strip().lower()
+    if not q or q == "-":
+        return None
+    parsed = []
+    for row in rows or []:
+        item = _rank_row(row)
+        if item:
+            parsed.append((item[0], _int0(item[1]), row))
+    for i, (name, score, row) in enumerate(parsed):
+        ids = {str(row.get(k)) for k in ("uid", "chief_id", "aid", "fid")
+               if isinstance(row, dict) and row.get(k) is not None}
+        if q == name.lower() or q in name.lower() or q in ids:
+            gap = parsed[i - 1][1] - score if i else 0
+            return (i + 1, name, score, gap)
+    return None
+
+
+def _facility_timeline_embed(kid, facs, now_ts=None):
+    """Instalaciones por vencimiento, control y buffs por alianza."""
+    facs = [f for f in (facs or []) if isinstance(f, dict)]
+    embed = _card(f"⏳ Instalaciones por vencimiento — Estado {kid}")
+    if not facs:
+        embed.description = "Sin instalaciones en la respuesta."
+        return embed
+    owners, buffs, level34 = {}, {}, {}
+    for f in facs:
+        abbr = ((f.get("owner") or {}).get("abbr") or "sin dueño")
+        owners[abbr] = owners.get(abbr, 0) + 1
+        if _int0(f.get("level")) >= 3:
+            level34[abbr] = level34.get(abbr, 0) + 1
+        buff = f.get("buff") or {}
+        if buff.get("name"):
+            buffs.setdefault(abbr, set()).add(
+                str(buff["name"]) + (f" +{buff['pct']}%" if buff.get("pct") is not None else ""))
+    embed.add_field(name="🏰 Control", value=" · ".join(
+        f"[{k}] {v} ({_pct(v, len(facs))})" for k, v in
+        sorted(owners.items(), key=lambda kv: -kv[1])[:8]), inline=False)
+    if level34:
+        embed.add_field(name="⭐ Nivel 3-4 por dueño", value=" · ".join(
+            f"[{k}] {v}" for k, v in sorted(level34.items(),
+                                            key=lambda kv: -kv[1])[:8]), inline=False)
+    if buffs:
+        embed.add_field(name="✨ Buffs por alianza (nombres, no suma garantizada)",
+                        value="\n".join(f"[{k}]: {', '.join(sorted(v)[:6])}"
+                                        for k, v in list(buffs.items())[:6]),
+                        inline=False)
+    upcoming = sorted((f for f in facs if _int0(f.get("end_time"))),
+                      key=lambda f: _int0(f.get("end_time")))[:15]
+    embed.add_field(name="⏳ Próximas en vencer protección",
+                    value="\n".join(_facility_line(f) for f in upcoming)
+                    or "Sin vencimientos con fecha.", inline=False)
+    vulnerable = [f for f in facs if f.get("is_vulnerable")
+                  or f.get("state") == "vulnerable"]
+    _field(embed, "⚔️ Vulnerables ahora", len(vulnerable))
+    return embed
+
+
+def _player_percentile_embed(name, player, stats_data, state):
+    """Composición de poder y posición; sin inventar mediana ajena."""
+    embed = _card(f"📐 Percentiles — {name}")
+    stats = (stats_data or {}).get("stats") or {}
+    components = [("troop_power", "🪖 Tropas"), ("building_power", "🏠 Edificios"),
+                  ("research_power", "🔬 Investigación"),
+                  ("hero_total_power", "🦸 Héroes total"),
+                  ("chief_gear_power", "🛡️ Equipo del jefe"),
+                  ("chief_charm_power", "🔮 Amuletos"),
+                  ("pet_power", "🐾 Mascotas"), ("expert_power", "🎓 Expertos")]
+    values = [(label, _int0((stats.get(k) or {}).get("value")),
+               (stats.get(k) or {}).get("rank"))
+              for k, label in components
+              if isinstance(stats.get(k), dict)
+              and (stats.get(k) or {}).get("value") is not None]
+    total = sum(v for _l, v, _r in values)
+    if values and total:
+        embed.add_field(name="🧩 Composición del desglose", value="\n".join(
+            f"{label}: **{_power(v)}** ({_pct(v, total)})"
+            + (f" · #{_num(rank)} estado" if rank else "")
+            for label, v, rank in sorted(values, key=lambda x: -x[1])),
+            inline=False)
+        weakest = min(values, key=lambda x: x[1])
+        _field(embed, "Apartado más bajo", f"{weakest[0]} · {_pct(weakest[1], total)}")
+    else:
+        embed.description = "Whiteout Stats aún no recogió el desglose de este jugador."
+    power, kills = _int0(player.get("power")), _int0(player.get("kills"))
+    if power:
+        _field(embed, "⚡ Poder", _power(power))
+    if kills and power:
+        _field(embed, "⚔️ Kills / poder", f"{kills / power:.3f}")
+    registered = _int0((state or {}).get("player_count"))
+    ranks = player.get("ranks") if isinstance(player.get("ranks"), dict) else {}
+    lines = []
+    for key, label in (("power_rank", "poder"), ("kills_rank", "kills"),
+                       ("furnace_rank", "horno")):
+        rank = _int0(ranks.get(key))
+        if rank:
+            top = f" · top {_pct(rank, registered)} del estado" if registered else ""
+            lines.append(f"{label}: #{rank:,}{top}")
+    if lines:
+        embed.add_field(name="🏆 Posición en el estado",
+                        value=" · ".join(lines), inline=False)
+    return embed
+
+
+def _svs_analytics_embed(kid, data):
+    rows = [r for r in ((data or {}).get("svs") or []) if isinstance(r, dict)]
+    embed = _card(f"⚔️ Analítica SvS — Estado {kid}")
+    if not rows:
+        embed.description = "Sin historial SvS registrado."
+        return embed
+    for key, label in (("prep", "📊 Preparación"), ("castle", "🏰 Castillo")):
+        won = sum(r.get(key) == "won" for r in rows)
+        lost = sum(r.get(key) == "lost" for r in rows)
+        held = sum(r.get(key) == "held" for r in rows)
+        decided = won + lost + held
+        if decided:
+            _field(embed, label, f"{won}G · {lost}P"
+                   + (f" · {held} retenidos" if held else "")
+                   + f" · {_pct(won + held, decided)} favorable")
+        streak, kind = 0, None
+        for r in rows:  # la API los manda del más reciente al más viejo
+            result = r.get(key)
+            if result not in ("won", "lost", "held"):
+                break
+            fav = result in ("won", "held")
+            if kind is None:
+                kind, streak = fav, 1
+            elif fav == kind:
+                streak += 1
+            else:
+                break
+        if streak:
+            _field(embed, f"Racha {label.split()[-1].lower()}",
+                   f"{streak} {'favorables' if kind else 'perdidos'} seguidos")
+    rivals = {}
+    for r in rows:
+        if r.get("opponent"):
+            rivals[str(r["opponent"])] = rivals.get(str(r["opponent"]), 0) + 1
+    repeated = [(k, v) for k, v in sorted(rivals.items(), key=lambda kv: -kv[1]) if v > 1]
+    if repeated:
+        embed.add_field(name="🔁 Rivales repetidos", value=" · ".join(
+            f"#{k} ×{v}" for k, v in repeated[:8]), inline=False)
+    kings = []
+    for r in rows:
+        king = r.get("king") or {}
+        if king.get("name") and king["name"] not in kings:
+            kings.append(king["name"])
+    if kings:
+        embed.add_field(name="👑 Reyes/presidentes registrados",
+                        value=" · ".join(kings[:10]), inline=False)
+    scores = [_int0(r.get("prep_score")) for r in rows
+              if r.get("prep_score") is not None]
+    if len(scores) >= 2:
+        recent = scores[:max(1, len(scores) // 2)]
+        older = scores[len(recent):]
+        if older:
+            _field(embed, "📈 Puntos prep registrados (media)",
+                   f"recientes {_power(sum(recent) // len(recent))} · "
+                   f"anteriores {_power(sum(older) // len(older))}")
+    embed.add_field(name="ℹ️", value="Historial gratuito de Whiteout Stats; "
+                    "SvS en vivo/puntos/rankings es Frosty.", inline=False)
+    return embed
+
+
 def _local_alliance_health():
     """[(tag, miembros, poder_total, poder_medio, horno_máx)] de la base local."""
     try:
@@ -3869,9 +4145,11 @@ class _SecretsModal(discord.ui.Modal):
         super().__init__(title=title[:45], timeout=menu_timeout())
         self.cog, self.owner_id, self.handler = cog, owner_id, handler
         self.inputs = {}
-        for key, label, placeholder in fields:
+        for field in fields:
+            key, label, placeholder = field[:3]
             item = discord.ui.TextInput(label=label[:45], placeholder=placeholder[:100],
-                                        required=True, max_length=100)
+                                        required=len(field) < 4 or field[3],
+                                        max_length=100)
             self.inputs[key] = item
             self.add_item(item)
 
@@ -3909,7 +4187,7 @@ class SettingsSecretsView(discord.ui.View):
                        ("🗓️ Resumen", "resumen", secondary)],
             "guia": [("👀 Watchlist/Escudo", "guia_watchlist", primary),
                      ("📊 Cuota", "guia_cuota", secondary), back],
-            "instalaciones": [("⚔️ Vulnerables ahora", "fac_now", primary),
+            "instalaciones": [("⚔️ Vulnerables ahora", "fac_now", primary), ("⏳ Por vencimiento", "fac_timeline", primary),
                               ("🔔 Avisos aquí", "fac_toggle", secondary), back],
             "comparar": [("⚖️ Comparar dos", "cmp_modal", primary), back],
             "foto": [("📸 Pedir foto", "foto_modal", primary), back],
@@ -3923,6 +4201,11 @@ class SettingsSecretsView(discord.ui.View):
                           ("🔔 Avisos aquí", "watch_toggle", secondary), back],
             "resumen": [("🗓️ Generar ahora", "resumen_now", primary),
                         ("🔔 Semanal aquí", "resumen_toggle", secondary), back],
+            "profunda": [("🔬 Pedir profunda", "profunda_modal", primary), back],
+            "rankings": [("🏆 Ver ranking 100", "rank_modal", primary), back],
+            "percentiles": [("📐 Ver percentiles", "pct_modal", primary), back],
+            "svs": [("⚔️ Analizar historial", "svs_now", primary), back],
+            "vecinos": [("🗺️ Ver vecinos", "vecinos_modal", primary), back],
         }.get(page, [back])
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -3946,9 +4229,9 @@ class SettingsSecretsView(discord.ui.View):
 
 class _FotoConfirmView(discord.ui.View):
     """Confirmación de costo antes de la foto completa de alianza."""
-    def __init__(self, cog, owner_id, kid, tag, n):
+    def __init__(self, cog, owner_id, kid, tag, n, mode="foto"):
         super().__init__(timeout=confirm_timeout())
-        self.cog, self.owner_id, self.kid, self.tag = cog, owner_id, kid, tag
+        self.cog, self.owner_id, self.kid, self.tag, self.mode = cog, owner_id, kid, tag, mode
         confirm = discord.ui.Button(
             label=f"Sí, gastar ~{n} consultas", style=discord.ButtonStyle.danger, row=0)
         confirm.callback = self._confirm
@@ -3961,10 +4244,10 @@ class _FotoConfirmView(discord.ui.View):
         return interaction.user.id == self.owner_id
 
     async def _confirm(self, interaction: discord.Interaction):
-        await self.cog._secrets_foto_run(interaction, self.kid, self.tag)
+        await (self.cog._secrets_profunda_run if self.mode == "profunda" else self.cog._secrets_foto_run)(interaction, self.kid, self.tag)
 
     async def _back(self, interaction: discord.Interaction):
-        await self.cog._secrets_show(interaction, "foto")
+        await self.cog._secrets_show(interaction, self.mode)
 
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
@@ -5535,6 +5818,33 @@ class TkaOracle(commands.Cog):
             embed.add_field(name="⚠️ Escudo", value="Dato del último escaneo, hasta ~1 h de "
                             "retraso. Desconocido ≠ sin escudo.", inline=False)
             return embed
+        if page == "profunda":
+            return _card("🔬 Alianza profunda (manual)",
+                         "Mediana, concentración top 5/10, hornos, rangos, escudos, "
+                         "kills/poder y desglose agregado, todo de Whiteout Stats. "
+                         "Primero cuento miembros y muestro el costo; solo si confirmas "
+                         "se pide `members_base` (1 consulta diaria por miembro).")
+        if page == "rankings":
+            return _card("🏆 Rankings hasta 100",
+                         "Tableros gratuitos de Whiteout Stats con hasta 100 filas y "
+                         "búsqueda por nombre/FID: posición y brecha con el de arriba. "
+                         "Tablero por slug: personal_power, kills, furnace, pet_power, "
+                         "master_power, migrant_score, labyrinth… o alliance_power.")
+        if page == "percentiles":
+            return _card("📐 Percentiles de jugador",
+                         "Composición porcentual de su desglose, apartado más bajo, "
+                         "kills/poder y posición/top % en su estado. Datos de "
+                         "Whiteout Stats; la foto queda en el historial local.")
+        if page == "svs":
+            return _card("⚔️ Analítica SvS (historial gratis)",
+                         "Victorias, rachas, rivales repetidos, reyes registrados y "
+                         "tendencia de puntos de preparación ya registrados. "
+                         "El SvS en vivo sigue siendo Frosty.")
+        if page == "vecinos":
+            return _card("🗺️ Estados vecinos",
+                         "Salud, actividad, poder y concentración de los estados "
+                         "cercanos al que pidas, para comparar sin revivir faceoff. "
+                         "Datos gratuitos de Whiteout Stats.")
         if page == "resumen":
             embed = _card("🗓️ Resumen semanal TKA")
             embed.description = "Tarjeta con lo medible: miembros, poder local, cambios de nombre, salud del estado, instalaciones vulnerables y cuota."
@@ -5544,7 +5854,8 @@ class TkaOracle(commands.Cog):
         embed.description = ("Menú de funciones extra gratuitas, estilo Settings de WOSLand "
                              "para no llenar Discord de comandos. Elige una sección abajo.\n\n"
                              "🏰 Instalaciones · ⚖️ Comparar · 📸 Foto alianza · ❤️ Salud · "
-                             "📊 Cuota · 📈 Historial · 👀 Watchlist · 🗓️ Resumen")
+                             "📊 Cuota · 📈 Historial · 👀 Watchlist · 🗓️ Resumen · 🔬 Profunda · "
+                             "🏆 Rankings 100 · 📐 Percentiles · ⚔️ SvS · 🗺️ Vecinos")
         _field(embed, "Avisos instalaciones", "✅" if cfg("fac_alerts") else "⏸️")
         _field(embed, "Avisos watchlist", "✅" if cfg("watch_alerts") else "⏸️")
         _field(embed, "Alerta cuota", "✅" if cfg("api_alerts") else "⏸️")
@@ -5619,6 +5930,31 @@ class TkaOracle(commands.Cog):
                 [("kid", "Estado", "2087"), ("tag", "Tag de alianza", "TKA")],
                 "_secrets_foto_warn"))
             return
+        if action == "profunda_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Alianza profunda",
+                [("kid", "Estado", "2087"), ("tag", "Tag de alianza", "TKA")],
+                "_secrets_profunda_warn"))
+            return
+        if action == "rank_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Ranking hasta 100",
+                [("kid", "Estado", "2087"),
+                 ("tablero", "Tablero (slug)", "personal_power"),
+                 ("buscar", "Buscar nombre/FID (opcional)", "Boruta4", False)],
+                "_secrets_ranking"))
+            return
+        if action == "pct_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Percentiles de jugador",
+                [("jugador", "Jugador (nombre o FID)", "Zakponeck")],
+                "_secrets_percentiles"))
+            return
+        if action == "vecinos_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Estados vecinos",
+                [("kid", "Estado central", "2087")], "_secrets_vecinos"))
+            return
         if action == "hist_modal":
             await interaction.response.send_modal(_SecretsModal(
                 self, interaction.user.id, "Historial de poder",
@@ -5646,6 +5982,21 @@ class TkaOracle(commands.Cog):
             else:
                 embed = self._api_error(status, "las instalaciones") or embed
             await self._secrets_reply(interaction, embed, "instalaciones")
+        elif action == "fac_timeline":
+            status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
+                                           {"wait": 5})
+            if status == 200 and isinstance(data, dict):
+                embed = _facility_timeline_embed(DEFAULT_KID, data.get("facilities") or [])
+            else:
+                embed = self._api_error(status, "las instalaciones") or _card("Error")
+            await self._secrets_reply(interaction, embed, "instalaciones")
+        elif action == "svs_now":
+            status, data = await self._get(f"/states/{DEFAULT_KID}/svs/history")
+            if status == 200 and isinstance(data, dict):
+                embed = _svs_analytics_embed(DEFAULT_KID, data)
+            else:
+                embed = self._api_error(status, "el historial SvS") or _card("Error")
+            await self._secrets_reply(interaction, embed, "svs")
         elif action == "cuota_now":
             status, data = await self._get("/usage", no_cache=True)
             embed = _card("📊 Uso de la API Whiteout Stats")
@@ -5734,6 +6085,136 @@ class TkaOracle(commands.Cog):
                 f"**{m.get('nick_name', '?')}** — {_power(m.get('power'))} · {_furnace(m.get('furnace_level'))}"
                 for m in top), inline=False)
         await self._secrets_reply(interaction, embed, "foto")
+
+    async def _secrets_profunda_warn(self, interaction, values):
+        await interaction.response.defer()
+        kid = int(values["kid"]) if values["kid"].isdigit() else DEFAULT_KID
+        tag = values["tag"].strip()
+        status, data = await self._get_alliance(kid, tag)
+        if status != 200 or not isinstance(data, dict):
+            await self._secrets_reply(interaction, self._api_error(
+                status, f"la alianza [{tag}]") or _card("Error"), "profunda")
+            return
+        info, roster = data.get("info", data), data.get("roster") or []
+        n = int(info.get("count") or len(roster) or 0)
+        embed = _card(f"🔬 Alianza profunda [{tag}] — confirma el costo")
+        embed.description = (f"Miembros: **{n}**. El desglose completo cuesta "
+                             f"**~{n} consultas diarias** (1 por miembro) de las 5,000 gratis, "
+                             "compartidas con ORA TKA. ¿Lo pido?")
+        view = _FotoConfirmView(self, interaction.user.id, kid, tag, n, mode="profunda")
+        await interaction.edit_original_response(embed=_sanitize_embed(embed), view=view)
+
+    async def _secrets_profunda_run(self, interaction, kid, tag):
+        await interaction.response.defer()
+        status, data = await self._get(f"/alliances/{kid}/{tag}",
+                                       {"include": "info,members_base"}, no_cache=True)
+        members = []
+        if status == 200 and isinstance(data, dict):
+            members = data.get("members_base") or data.get("members") or data.get("roster") or []
+        if not members:
+            status2, data2 = await self._get_alliance(kid, tag)
+            if status2 == 200 and isinstance(data2, dict):
+                members = data2.get("roster") or []
+        embed = _alliance_deep_embed(tag, kid, members)
+        if members and not any(_member_stats(m) for m in members if isinstance(m, dict)):
+            embed.add_field(name="ℹ️", value="La API no devolvió desglose por miembro; "
+                            "esta profunda es del roster.", inline=False)
+        await self._secrets_reply(interaction, embed, "profunda")
+
+    async def _secrets_ranking(self, interaction, values):
+        await interaction.response.defer()
+        kid = int(values["kid"]) if values["kid"].isdigit() else DEFAULT_KID
+        tablero = values["tablero"].strip() or "personal_power"
+        if tablero not in _BOARD_LABELS:
+            tablero = "personal_power"
+        status, data = await self._get(f"/states/{kid}/ranks",
+                                       {"board": tablero, "limit": 100})
+        if status != 200 or not isinstance(data, dict):
+            await self._secrets_reply(interaction, self._api_error(
+                status, "el ranking") or _card("Error"), "rankings")
+            return
+        rows = _rows_from(data)
+        parsed = [x for x in (_rank_row(r) for r in rows) if x]
+        embed = _card(f"🏆 {_BOARD_LABELS[tablero]} — Estado {kid} (top {len(parsed)})")
+        found = _ranking_search(rows, values.get("buscar", ""))
+        if found:
+            pos, name, score, gap = found
+            embed.add_field(name="🔎 Búsqueda", value=(
+                f"**{name}** está **#{pos}** con {_power(score)}"
+                + (f" · le faltan {_power(gap)} para alcanzar al de arriba" if gap else "")
+                + (f" · le faltan {_power(parsed[9][1] - score)} para el top 10"
+                   if pos > 10 and len(parsed) >= 10 and parsed[9][1] is not None else "")),
+                inline=False)
+        elif values.get("buscar"):
+            embed.add_field(name="🔎 Búsqueda",
+                            value=f"«{values['buscar']}» no está en el top {len(parsed)}.",
+                            inline=False)
+        for start in range(0, min(len(parsed), 100), 25):
+            chunk = parsed[start:start + 25]
+            embed.add_field(name=f"#{start + 1}–#{start + len(chunk)}", value="\n".join(
+                f"{start + i + 1}. **{name}** — {_power(score)}"
+                for i, (name, score) in enumerate(chunk)), inline=False)
+        if not parsed:
+            embed.description = "Sin filas en este tablero ahora."
+        await self._secrets_reply(interaction, embed, "rankings")
+
+    async def _secrets_percentiles(self, interaction, values):
+        await interaction.response.defer()
+        fid, error, _ = await self._resolve_fid(values["jugador"])
+        if error:
+            await self._secrets_reply(interaction, _error_embed("No lo encontré", error),
+                                      "percentiles")
+            return
+        (st1, d1), (st2, d2) = await asyncio.gather(
+            self._get(f"/players/{fid}", {"include": "base"}),
+            self._get(f"/players/{fid}/stats", {"wait": 20}))
+        if st1 != 200 or not isinstance(d1, dict):
+            await self._secrets_reply(interaction, self._api_error(
+                st1, f"el jugador `{fid}`") or _card("Error"), "percentiles")
+            return
+        player = d1.get("player", d1)
+        stats_data = d2 if st2 == 200 and isinstance(d2, dict) else {}
+        if stats_data:
+            await asyncio.to_thread(self._record_snapshot, fid, stats_data)
+        state = {}
+        if player.get("kid"):
+            st3, d3 = await self._get(f"/states/{player['kid']}")
+            if st3 == 200 and isinstance(d3, dict):
+                state = d3.get("state", d3)
+        embed = _player_percentile_embed(
+            player.get("nick_name") or stats_data.get("nick_name") or str(fid),
+            player, stats_data, state)
+        rows = await asyncio.to_thread(self._snapshot_rows, fid)
+        if rows:
+            embed.add_field(name="📈 Historial local", value="\n".join(
+                f"<t:{int(ts)}:d> — {_power(total)}" for ts, total in rows[:5]),
+                inline=False)
+        await self._secrets_reply(interaction, embed, "percentiles")
+
+    async def _secrets_vecinos(self, interaction, values):
+        await interaction.response.defer()
+        kid = int(values["kid"]) if values["kid"].isdigit() else DEFAULT_KID
+        kids = [k for k in range(kid - 2, kid + 3) if k > 0]
+        results = await asyncio.gather(*(self._get(f"/states/{k}") for k in kids))
+        embed = _card(f"🗺️ Estados vecinos de #{kid}")
+        lines = []
+        for k, (status, data) in zip(kids, results):
+            if status != 200 or not isinstance(data, dict):
+                lines.append(f"**#{k}** — sin datos ahora")
+                continue
+            s = data.get("state", data)
+            located, active = _int0(s.get("located")), _int0(s.get("active_7d"))
+            lines.append(
+                f"**#{k}**{' ⭐' if k == kid else ''} — poder {_power(s.get('power'))} · "
+                f"salud {_num(s.get('health'))} · activos 7d {_num(s.get('active_7d'))}"
+                + (f" ({_pct(active, located)} en mapa)" if located else "")
+                + f" · alianzas {_num(s.get('alliance_count'))} · "
+                f"rank poder #{_num(s.get('power_rank'))}")
+        embed.description = "\n".join(lines)
+        embed.add_field(name="ℹ️", value="Comparación informativa de estados cercanos; "
+                        "no es calendario de transfers (la API no lo publica).",
+                        inline=False)
+        await self._secrets_reply(interaction, embed, "vecinos")
 
     def _record_snapshot(self, fid, data):
         stats = (data or {}).get("stats") or {}
