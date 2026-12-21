@@ -2,7 +2,8 @@
 import pathlib
 
 from cogs.tka_oracle import (
-    _BOARD_LABELS, _PLAYER_BOARDS, _facility_line, _power_breakdown_lines,
+    _BOARD_LABELS, _PLAYER_BOARDS, _embed_plain_text, _embed_text_len,
+    _facility_line, _power_breakdown_lines, _sanitize_embed,
     _state_health_fields, _card,
 )
 
@@ -68,3 +69,22 @@ def test_board_choices_within_discord_limit():
     assert "master_power" in _PLAYER_BOARDS
     assert "migrant_score" in _PLAYER_BOARDS
     assert all(k in _BOARD_LABELS for k in _PLAYER_BOARDS)
+
+def test_full_player_card_embed_fits_discord_limit():
+    # Boruta4: tarjeta completa con varios campos de 1024 pasaba de
+    # 6000 caracteres totales y Discord rechazaba el embed entero.
+    embed = _card("Boruta4  •  Estado 2087")
+    embed.set_thumbnail(url="no-es-url")
+    for i in range(14):
+        embed.add_field(name=f"Campo corto número {i}", value="123,456,789 · dato completo del jugador", inline=True)
+    for name in ("Otros ranks", "Tropas", "Equipo del jefe", "Desglose", "Duplicado"):
+        embed.add_field(name=name, value="x" * 1024, inline=False)
+    embed.add_field(name="FID", value="`123456789`", inline=False)
+    assert _embed_text_len(embed) > 6000
+    clean = _sanitize_embed(embed)
+    assert _embed_text_len(clean) <= 6000
+    assert len(clean.fields) == len(embed.fields)
+    assert clean.fields[-1].value == "`123456789`"
+    assert not clean.thumbnail.url
+    plain = _embed_plain_text(clean)
+    assert "Boruta4" in plain and "FID" in plain and "123456789" in plain

@@ -818,8 +818,95 @@ def _card(title: str, description: str = "", lang: str = "es") -> discord.Embed:
 
 
 def _field(embed: discord.Embed, name: str, value, inline: bool = True) -> None:
-    v = str(value) if value not in (None, "") else "—"
-    embed.add_field(name=str(name)[:256], value=v[:1024], inline=inline)
+    v = str(value).strip() if value not in (None, "") else "—"
+    n = str(name).strip() or "—"
+    embed.add_field(name=n[:256], value=(v or "—")[:1024], inline=inline)
+
+
+def _embed_text_len(embed: discord.Embed) -> int:
+    total = len(embed.title or "") + len(embed.description or "")
+    total += len((embed.footer.text if embed.footer else "") or "")
+    total += len((embed.author.name if embed.author else "") or "")
+    total += sum(len(f.name or "") + len(f.value or "") for f in embed.fields)
+    return total
+
+
+def _sanitize_embed(embed: discord.Embed) -> discord.Embed:
+    """Devuelve una copia que Discord acepta: <=25 campos y <=6000
+    caracteres totales. Una tarjeta completa (p. ej. Boruta4, con
+    equipo, tropas, ranks, desglose y nota de duplicado) puede pasar
+    de 6000 aunque cada campo respete su límite de 1024; Discord
+    rechazaba el embed entero y solo salía el título. Aquí los
+    campos cortos quedan intactos y los largos comparten el
+    presupuesto restante, sin perder ningún campo."""
+    title = (embed.title or "").strip()[:256] or None
+    description = (embed.description or "").strip()[:4096] or None
+    footer = ((embed.footer.text if embed.footer else "") or "").strip()[:2048]
+    author = ((embed.author.name if embed.author else "") or "").strip()[:256]
+    fields = []
+    for f in list(embed.fields)[:25]:
+        name = (f.name or "").strip()[:256] or "—"
+        value = (f.value or "").strip()[:1024] or "—"
+        fields.append([name, value, bool(f.inline)])
+    budget = 5900 - len(title or "") - len(description or "") - len(footer) - len(author)
+    budget -= sum(len(name) for name, _value, _inline in fields)
+    if fields and sum(len(value) for _name, value, _inline in fields) > budget:
+        # Water-filling: primero se recortan solo los valores largos.
+        remaining = max(budget, len(fields))
+        pending = list(range(len(fields)))
+        caps = [0] * len(fields)
+        while pending:
+            share = max(1, remaining // len(pending))
+            short = [i for i in pending if len(fields[i][1]) <= share]
+            if not short:
+                for i in pending:
+                    caps[i] = share
+                break
+            for i in short:
+                caps[i] = len(fields[i][1])
+                remaining -= caps[i]
+                pending.remove(i)
+        for i, cap in enumerate(caps):
+            if len(fields[i][1]) > cap:
+                fields[i][1] = (fields[i][1][:max(1, cap - 1)].rstrip() + "…")[:cap] or "—"
+    clean = discord.Embed(title=title, description=description, color=embed.color)
+    if author:
+        icon = embed.author.icon_url if embed.author else None
+        clean.set_author(name=author, icon_url=icon if str(icon or "").startswith(("http://", "https://")) else None)
+    for name, value, inline in fields:
+        clean.add_field(name=name, value=value, inline=inline)
+    thumb = embed.thumbnail.url if embed.thumbnail else None
+    if str(thumb or "").startswith(("http://", "https://")):
+        clean.set_thumbnail(url=thumb)
+    image = embed.image.url if embed.image else None
+    if str(image or "").startswith(("http://", "https://")):
+        clean.set_image(url=image)
+    if footer:
+        icon = embed.footer.icon_url if embed.footer else None
+        clean.set_footer(text=footer, icon_url=icon if str(icon or "").startswith(("http://", "https://")) else None)
+    return clean
+
+
+def _embed_plain_text(embed: discord.Embed) -> str:
+    """Respaldo en texto con TODOS los datos, no solo el título."""
+    lines = []
+    if embed.title:
+        lines.append(f"**{embed.title}**")
+    if embed.description:
+        lines.append(embed.description)
+    fields = list(embed.fields)
+    if fields:
+        used = sum(len(line) + 1 for line in lines)
+        footer_len = len(embed.footer.text) + 1 if embed.footer and embed.footer.text else 0
+        cap = max(40, (1880 - used - footer_len) // len(fields))
+        for f in fields:
+            value = f.value or "—"
+            if len(value) > cap:
+                value = value[:max(1, cap - 1)].rstrip() + "…"
+            lines.append(f"**{f.name}:** {value}")
+    if embed.footer and embed.footer.text:
+        lines.append(embed.footer.text)
+    return "\n".join(lines)[:1900] or "TKA Oracle"
 
 
 def _as_list(value) -> list:
@@ -3512,6 +3599,7 @@ class TkaOracle(commands.Cog):
     async def _send(self, interaction: discord.Interaction, embed: discord.Embed):
         """Siempre intenta responder; si el follow-up falla, lo registra
         en vez de dejar el comando en silencio."""
+        embed = _sanitize_embed(embed)
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(embed=embed)
@@ -3520,7 +3608,7 @@ class TkaOracle(commands.Cog):
         except Exception as exc:  # embed inválido/expirada/canal borrado
             logger.warning("TKA Oracle: no se pudo responder la interacción: %s", exc)
             try:
-                texto = (embed.title or "TKA Oracle")[:1900]
+                texto = _embed_plain_text(embed)
                 if interaction.response.is_done():
                     await interaction.followup.send(content=texto)
                 else:
