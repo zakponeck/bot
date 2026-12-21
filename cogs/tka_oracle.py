@@ -173,6 +173,10 @@ I18N = {
         "prep_rival_line": "🆚 Rival: Estado {kid}",
         "prep_countdown": "⏳ Faltan: {countdown}",
         "prep_passed": "⏳ La hora de la batalla ya pasó",
+        "prep_last_f": "🕘 Último SvS registrado",
+        "prep_last_rival": "🆚 Rival de ese SvS: Estado {kid}",
+        "prep_last_note": "No es el rival actual: el emparejamiento en vivo es Frosty en Whiteout Stats y no lo invento con la llave gratis.",
+        "equipo_hidden_x": "El equipo de gobernador de **{name}** (FID `{fid}`) está **oculto** en el juego, así que Whiteout Stats no puede mostrar las piezas. No es un fallo del bot ni se puede revelar.",
         "prep_fallback_note": "(fecha guardada en el bot, no de la API)",
         "prep_cd_dhm": "{d} días, {h} h y {m} min",
         "prep_cd_hm": "{h} h y {m} min",
@@ -324,6 +328,10 @@ I18N = {
         "prep_rival_line": "🆚 Opponent: State {kid}",
         "prep_countdown": "⏳ Remaining: {countdown}",
         "prep_passed": "⏳ The battle time has already passed",
+        "prep_last_f": "🕘 Last recorded SvS",
+        "prep_last_rival": "🆚 Opponent in that SvS: State {kid}",
+        "prep_last_note": "This is not the current opponent: the live matchup is Frosty in Whiteout Stats and I do not make it up with the free key.",
+        "equipo_hidden_x": "Governor gear of **{name}** (FID `{fid}`) is **hidden** in game, so Whiteout Stats cannot show the pieces. It is not a bot failure and cannot be revealed.",
         "prep_fallback_note": "(date saved in the bot, not from the API)",
         "prep_cd_dhm": "{d} days, {h} h and {m} min",
         "prep_cd_hm": "{h} h and {m} min",
@@ -475,6 +483,10 @@ I18N = {
         "prep_rival_line": "🆚 Rywal: Stan {kid}",
         "prep_countdown": "⏳ Pozostało: {countdown}",
         "prep_passed": "⏳ Czas bitwy już minął",
+        "prep_last_f": "🕘 Ostatni zapisany SvS",
+        "prep_last_rival": "🆚 Rywal w tamtym SvS: Stan {kid}",
+        "prep_last_note": "To nie jest obecny rywal: bieżące zestawienie jest Frosty w Whiteout Stats i nie wymyślam go darmowym kluczem.",
+        "equipo_hidden_x": "Ekwipunek gubernatora gracza **{name}** (FID `{fid}`) jest **ukryty** w grze, więc Whiteout Stats nie może pokazać części. To nie awaria bota i nie da się go ujawnić.",
         "prep_fallback_note": "(data zapisana w bocie, nie z API)",
         "prep_cd_dhm": "{d} dni, {h} godz. i {m} min",
         "prep_cd_hm": "{h} godz. i {m} min",
@@ -1680,8 +1692,11 @@ def _chief_piece(item, fallback_label: str | None = None) -> dict | None:
     if not isinstance(item, dict):
         return None
     tier_raw = _ci_get(item, "tier", "rarity", "quality")
+    quality_raw = _ci_get(item, "quality", "rarity")
     tier = None
     tier_level = None
+    if isinstance(quality_raw, str) and quality_raw.strip():
+        tier = quality_raw.lower().replace(" ", "").replace("_", "").replace("-", "")
     if isinstance(tier_raw, str):
         # "LegendaryC6" / "legendary_c6" / "Legendary C6" -> "legendaryc6"
         tier = tier_raw.lower().replace(" ", "").replace("_", "").replace("-", "")
@@ -1695,7 +1710,8 @@ def _chief_piece(item, fallback_label: str | None = None) -> dict | None:
         # En chief gear el "level" suele ser el tier (T1-T6), no un nivel
         # de pieza: si no hay otro número, se muestra como T.
         tier_level = level
-    stars = _digits_int(_ci_get(item, "stars", "star", "star_level"))
+    stars = _digits_int(_ci_get(item, "stars", "star", "star_level",
+                                "strength_level"))
     label = fallback_label
     if label is None:
         label = _ci_get(item, "name", "piece", "slot", "type", "key")
@@ -1725,8 +1741,12 @@ def _parse_chief_gear(player: dict) -> list:
         elif slot is None:
             extra.append(piece)
 
+    if isinstance(raw, dict) and isinstance(raw.get("items"), list):
+        raw = raw["items"]
     if isinstance(raw, dict):
         for key, item in raw.items():
+            if str(key).lower() in ("hidden", "message", "items"):
+                continue
             slot = _chief_slot_for(str(key))
             label = _CHIEF_LABELS.get(slot) if slot else str(key)
             add(slot, _chief_piece(item, label))
@@ -1745,6 +1765,37 @@ def _parse_chief_gear(player: dict) -> list:
     return [p for p in pieces
             if p.get("label") or p.get("tier") or p.get("tier_level") is not None
             or p.get("stars") is not None]
+
+
+def _player_from(data) -> dict:
+    """Jugador con secciones del envoltorio fusionadas (API documentada:
+    {player, heroes, chief_gear, ranks, troops})."""
+    if not isinstance(data, dict):
+        return {}
+    player = data.get("player") if isinstance(data.get("player"), dict) else data
+    out = dict(player)
+    for key in ("heroes", "chief_gear", "ranks", "troops"):
+        if not out.get(key) and data.get(key):
+            out[key] = data[key]
+    return out
+
+
+def _chief_gear_hidden(player) -> bool:
+    raw = _ci_get(player or {}, "chief_gear", "chiefgear",
+                  "governor_gear", "governor_equipment")
+    return isinstance(raw, dict) and bool(raw.get("hidden"))
+
+
+def _alliance_parts(data):
+    """(info, roster) de {alliance, members} documentado o {info, roster}."""
+    if not isinstance(data, dict):
+        return {}, []
+    info = data.get("alliance") or data.get("info") or {}
+    if not isinstance(info, dict) or not info:
+        info = data if data.get("abbr") or data.get("power") is not None else {}
+    roster = (data.get("members") or data.get("roster")
+              or data.get("members_base") or [])
+    return info, [m for m in roster if isinstance(m, dict)] if isinstance(roster, list) else []
 
 
 def _chief_gear_text(player: dict, lang: str = "es") -> str | None:
@@ -3122,7 +3173,15 @@ def _svs_countdown_text(battle_utc, lang: str = "es", now=None) -> str:
     return _t(lang, "prep_countdown", countdown=cd)
 
 
-def _prep_countdown_field(embed, lang: str = "es", svs=None, data=None):
+def _latest_svs_row(history):
+    for row in ((history or {}).get("svs") or []):
+        if isinstance(row, dict) and (row.get("opponent") or row.get("date")):
+            return row
+    return {}
+
+
+def _prep_countdown_field(embed, lang: str = "es", svs=None, data=None,
+                          history=None):
     """Añade a un embed de /prep el campo de cuenta atrás SvS.
 
     Usa el rival y la fecha de la API cuando vienen; si no, el
@@ -3133,19 +3192,32 @@ def _prep_countdown_field(embed, lang: str = "es", svs=None, data=None):
     devolver solo el error y esconder la cuenta atrás."""
     svs = svs if isinstance(svs, dict) else {}
     opp, battle = _svs_battle_info(svs, data)
-    from_fallback = opp is None or battle is None
-    if opp is None:
-        opp = _SVS_FALLBACK_OPPONENT
-    if battle is None:
-        battle = _SVS_FALLBACK_BATTLE
+    now = datetime.now(timezone.utc)
+    if battle is not None and battle > now and opp is not None:
+        lines = [
+            _t(lang, "prep_rival_line", kid=opp),
+            f"📅 {_format_battle_time(battle, lang)}",
+            _svs_countdown_text(battle, lang),
+        ]
+        embed.add_field(name=_t(lang, "prep_battle_f"),
+                        value="\n".join(lines), inline=False)
+        return
+    # Sin emparejamiento futuro gratis: último SvS del historial
+    # gratuito, etiquetado como pasado. Nunca rival actual inventado.
+    row = _latest_svs_row(history)
+    last_opp = _digits_int(row.get("opponent")) or opp or _SVS_FALLBACK_OPPONENT
+    last_battle = _parse_svs_time(row.get("date")) or battle or _SVS_FALLBACK_BATTLE
     lines = [
-        _t(lang, "prep_rival_line", kid=opp),
-        f"📅 {_format_battle_time(battle, lang)}",
-        _svs_countdown_text(battle, lang),
+        _t(lang, "prep_last_rival", kid=last_opp),
+        f"📅 {_format_battle_time(last_battle, lang)}",
     ]
-    if from_fallback:
-        lines.append(_t(lang, "prep_fallback_note"))
-    embed.add_field(name=_t(lang, "prep_battle_f"),
+    if row.get("prep") or row.get("castle"):
+        lines.append(f"Prep: {row.get('prep') or '—'} · Castillo: {row.get('castle') or '—'}")
+    if row.get("prep_score") is not None:
+        lines.append(f"Puntos prep registrados: {_power(row.get('prep_score'))} vs "
+                     f"{_power(row.get('opponent_prep_score'))}")
+    lines.append(_t(lang, "prep_last_note"))
+    embed.add_field(name=_t(lang, "prep_last_f"),
                     value="\n".join(lines), inline=False)
 
 
@@ -4496,7 +4568,7 @@ class TkaOracle(commands.Cog):
         if status != 200 or not isinstance(data, dict):
             return None, None, None, self._api_error(
                 status, _t(lang, "what_player", fid=fid), lang), None
-        p = data.get("player", data)
+        p = _player_from(data)
         if not _parse_chief_gear(p):
             # Whiteout Stats puede no tener el equipo guardado: la
             # copia que guarda solo trae `base` si el perfil completo
@@ -4510,7 +4582,7 @@ class TkaOracle(commands.Cog):
             )
             if status2 == 200 and isinstance(data2, dict):
                 data = data2
-                p = data.get("player", data)
+                p = _player_from(data)
         return p, fid, note, None, data
 
     # -- /jugador --
@@ -4538,7 +4610,7 @@ class TkaOracle(commands.Cog):
             await self._send(interaction, self._api_error(
                 status, _t(lang, "what_player", fid=fid), lang))
             return
-        p = data.get("player", data)
+        p = _player_from(data)
         alliance = p.get("alliance") or {}
         embed = _card(
             f"{p.get('nick_name', 'Jugador')}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
@@ -4651,12 +4723,28 @@ class TkaOracle(commands.Cog):
             return
         pieces = _parse_chief_gear(p)
         if not pieces:
+            if _chief_gear_hidden(p):
+                text = _t(lang, "equipo_hidden_x",
+                          name=p.get("nick_name", "Jugador"),
+                          fid=p.get("fid", fid))
+            else:
+                text = _t(lang, "equipo_no_data_x",
+                          name=p.get("nick_name", "Jugador"),
+                          fid=p.get("fid", fid))
+            try:
+                _st, _sd = await asyncio.wait_for(
+                    self._get(f"/players/{fid}/stats"), timeout=8)
+                _cg = ((_sd or {}).get("stats") or {}).get("chief_gear_power") or {}
+                if isinstance(_cg, dict) and _cg.get("value") is not None:
+                    text += (f" Poder de equipo del jefe en el desglose: "
+                             f"**{_power(_cg['value'])}**"
+                             + (f" (#{_cg['rank']} del estado)" if _cg.get("rank") else "")
+                             + ".")
+            except Exception:
+                pass
             await self._send(interaction, _error_embed(
                 _t(lang, "equipo_no_data_t"),
-                _t(lang, "equipo_no_data_x",
-                   name=p.get("nick_name", "Jugador"), fid=p.get("fid", fid))
-                + _retry_info_text(last_data, lang),
-                lang))
+                text + _retry_info_text(last_data, lang), lang))
             return
         try:
             png = await asyncio.to_thread(
@@ -4698,9 +4786,8 @@ class TkaOracle(commands.Cog):
             f"/alliances/{estado}/{tag}", {"include": "info,roster"}
         )
         if status == 200 and isinstance(data, dict):
-            info = data.get("info", data)
-            roster = data.get("roster", []) or []
-            if not roster and info.get("power") is None:
+            info, roster = _alliance_parts(data)
+            if not roster:
                 status2, data2 = await self._get(
                     f"/alliances/{estado}/{tag}",
                     {"include": "info,roster", "wait": 20},
@@ -4720,15 +4807,26 @@ class TkaOracle(commands.Cog):
             await self._send(interaction, self._api_error(
                 status, _t(lang, "what_alliance", tag=tag, kid=estado), lang))
             return
-        info = data.get("info", data)
-        roster = data.get("roster", []) or []
+        info, roster = _alliance_parts(data)
+        if not roster and info.get("power") is None:
+            _st, _rd = await self._get(f"/states/{estado}/ranks",
+                                       {"board": "alliance_power", "limit": 100})
+            if _st == 200:
+                for _i, _row in enumerate(_rows_from(_rd)):
+                    if isinstance(_row, dict) and str(_row.get("abbr") or "") == tag:
+                        info = {**info, "abbr": tag,
+                                "name": _row.get("name") or info.get("name", ""),
+                                "power": _row.get("score"),
+                                "power_rank": _row.get("rank") or _i + 1}
+                        break
         top = sorted(roster, key=lambda m: _int0(m.get("power")), reverse=True)[:10]
         embed = _card(
             f"[{info.get('abbr', tag)}] {info.get('name', '')}  •  {_t(lang, 'state_label')} {estado}",
             lang=lang,
         )
         _field(embed, _t(lang, "f_total_power"), _power(info.get("power")))
-        _field(embed, _t(lang, "f_members"), info.get("count", len(roster)))
+        _field(embed, _t(lang, "f_members"),
+               info.get("count") or (len(roster) if roster else "—"))
         _field(embed, _t(lang, "f_rank_power"), info.get("power_rank", "—"))
         _field(embed, _t(lang, "f_leader"), info.get("leader_name", "—"))
         if top:
@@ -4828,10 +4926,12 @@ class TkaOracle(commands.Cog):
         # Las dos llamadas son independientes, así que van EN PARALELO
         # (asyncio.gather) en vez de una tras otra: eso recorta la espera
         # casi a la mitad cuando la API tarda segundos por llamada.
-        (status, data), (scores_status, scores) = await asyncio.gather(
-            self._get(f"/states/{kid}/svs"),
-            self._get(f"/states/{kid}/svs/scores"),
-        )
+        (status, data), (scores_status, scores), (_hs, history) = \
+            await asyncio.gather(
+                self._get(f"/states/{kid}/svs"),
+                self._get(f"/states/{kid}/svs/scores"),
+                self._get(f"/states/{kid}/svs/history"),
+            )
         # Con la llave gratis, /svs da 403 (los puntos son de Frosty):
         # aun así se muestra la cuenta atrás, que no necesita Frosty.
         # Lo mismo con cualquier otro error: la tarjeta sale con la
@@ -4844,7 +4944,7 @@ class TkaOracle(commands.Cog):
             else:
                 desc = err_emb.description if err_emb else ""
             embed = _card(f"SvS — Estado {kid}", description=desc, lang=lang)
-            _prep_countdown_field(embed, lang)
+            _prep_countdown_field(embed, lang, history=history)
             if status == 403:
                 embed.add_field(
                     name="📊 Puntos por día",
@@ -4861,7 +4961,7 @@ class TkaOracle(commands.Cog):
         # Cuenta atrás de la próxima batalla: rival y fecha de la API
         # cuando vienen; si no, el fallback guardado (S2162, 5 dic 2026,
         # temporada 47), marcado como tal en la tarjeta.
-        _prep_countdown_field(embed, lang, svs, data)
+        _prep_countdown_field(embed, lang, svs, data, history=history)
         if scores_status == 403:
             embed.add_field(
                 name="📊 Puntos por día",
@@ -4901,7 +5001,7 @@ class TkaOracle(commands.Cog):
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"el jugador `{fid}`"))
             return
-        p = data.get("player", data)
+        p = _player_from(data)
         alliance = p.get("alliance") or {}
         embed = _card(f"{p.get('nick_name', 'Jugador')}  •  {_coords(p)}")
         if p.get("avatar_url"):
@@ -5073,6 +5173,9 @@ class TkaOracle(commands.Cog):
     async def transfers(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         by_state = await asyncio.to_thread(_member_count_by_state)
+        _mst, _mdata = await self._get(
+            f"/states/{DEFAULT_KID}/ranks",
+            {"board": "migrant_score", "limit": 10})
         embed = _card("Transferencias — lo que sí sabemos")
         embed.description = (
             "Whiteout Stats **no tiene un endpoint público de ventana de "
@@ -5086,6 +5189,15 @@ class TkaOracle(commands.Cog):
                 value="\n".join(f"Estado {kid}: {n} jugadores" for kid, n in by_state),
                 inline=False,
             )
+        if _mst == 200:
+            _lines = _rank_lines(_rows_from(_mdata))
+            if _lines:
+                embed.add_field(
+                    name="🧳 Top Transfer/Migrant del estado 2087 (Whiteout Stats, gratis)",
+                    value="\n".join(_lines)
+                          + "\nEs el puntaje de transferencia de cada jugador, "
+                            "no una ventana ni un calendario oficial.",
+                    inline=False)
         embed.add_field(
             name="Cómo se detecta un cambio de estado",
             value="El sync diario del bot ya detecta cuando un jugador cambia de "
@@ -5106,8 +5218,7 @@ class TkaOracle(commands.Cog):
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"la alianza [{tag}] del estado {estado}"))
             return
-        info = data.get("info", data)
-        roster = data.get("roster", []) or []
+        info, roster = _alliance_parts(data)
         embed = _card(f"Colmena [{info.get('abbr', tag)}] {info.get('name', '')}  •  Estado {estado}")
         embed.description = (
             "Mapa en texto: no genero una imagen falsa de la colmena. "
@@ -5126,7 +5237,7 @@ class TkaOracle(commands.Cog):
             if fid:
                 st, pdata = await self._get(f"/players/{fid}", {"include": "base"})
                 if st == 200 and isinstance(pdata, dict):
-                    p = pdata.get("player", pdata)
+                    p = _player_from(pdata)
                     coord = _coords(p)
                     shield = _shield_text(p)
             return (
@@ -5137,9 +5248,16 @@ class TkaOracle(commands.Cog):
         lineas = await asyncio.gather(*(_hive_line(m) for m in top10))
         if lineas:
             embed.add_field(name="🔝 Top 10 (coordenadas y escudo)", value="\n".join(lineas), inline=False)
+        if not lineas:
+            embed.add_field(
+                name="Sin roster todavía",
+                value="Whiteout Stats no devolvió miembros de esta alianza "
+                      "(revisa que el tag sea exacto, con mayúsculas). "
+                      "No invento la colmena; inténtalo en un rato.",
+                inline=False)
         embed.add_field(
             name="Miembros en total",
-            value=f"{info.get('count', len(roster))} (aquí solo se muestran los 10 con más poder, "
+            value=f"{info.get('count') or (len(roster) if roster else '—')} (aquí solo se muestran los 10 con más poder, "
                   "para no gastar las 5.000 consultas diarias)",
             inline=False,
         )
@@ -5170,7 +5288,7 @@ class TkaOracle(commands.Cog):
                 await self._send(interaction, self._api_error(
                     status, _t(lang, "what_player", fid=fid), lang))
                 return
-            p = data.get("player", data) if isinstance(data.get("player"), dict) else data
+            p = _player_from(data)
             heroes = _parse_heroes(p)
             last_data = data
             if not heroes:
@@ -5192,7 +5310,7 @@ class TkaOracle(commands.Cog):
                 )
                 if status2 == 200 and isinstance(data2, dict):
                     last_data = data2
-                    p = data2.get("player", data2) if isinstance(data2.get("player"), dict) else data2
+                    p = _player_from(data2)
                     heroes = _parse_heroes(p)
             if not heroes:
                 await self._send(interaction, _error_embed(
@@ -5532,7 +5650,7 @@ class TkaOracle(commands.Cog):
             current = None
             status, data = await self._get(f"/players/{fid}", {"include": "base"})
             if status == 200 and isinstance(data, dict):
-                p = data.get("player", data) if isinstance(data.get("player"), dict) else data
+                p = _player_from(data)
                 current = p.get("nick_name")
             if not current:
                 current = await asyncio.to_thread(_local_nickname, fid)
@@ -6048,7 +6166,7 @@ class TkaOracle(commands.Cog):
             await self._secrets_reply(interaction, self._api_error(
                 status, f"la alianza [{tag}]") or _card("Error"), "foto")
             return
-        info, roster = data.get("info", data), data.get("roster") or []
+        info, roster = _alliance_parts(data)
         n = int(info.get("count") or len(roster) or 0)
         embed = _card(f"📸 Foto de [{tag}] — confirma el costo")
         embed.description = (f"Miembros: **{n}**. El desglose completo cuesta "
@@ -6068,7 +6186,7 @@ class TkaOracle(commands.Cog):
         if not members:
             status2, data2 = await self._get_alliance(kid, tag)
             if status2 == 200 and isinstance(data2, dict):
-                members = data2.get("roster") or []
+                members = _alliance_parts(data2)[1]
                 embed.add_field(name="ℹ️", value="La API no devolvió desglose por miembro; "
                                 "esta foto es del roster (sin gasto por miembro).", inline=False)
         members = [m for m in members if isinstance(m, dict)]
@@ -6095,7 +6213,7 @@ class TkaOracle(commands.Cog):
             await self._secrets_reply(interaction, self._api_error(
                 status, f"la alianza [{tag}]") or _card("Error"), "profunda")
             return
-        info, roster = data.get("info", data), data.get("roster") or []
+        info, roster = _alliance_parts(data)
         n = int(info.get("count") or len(roster) or 0)
         embed = _card(f"🔬 Alianza profunda [{tag}] — confirma el costo")
         embed.description = (f"Miembros: **{n}**. El desglose completo cuesta "
@@ -6114,7 +6232,7 @@ class TkaOracle(commands.Cog):
         if not members:
             status2, data2 = await self._get_alliance(kid, tag)
             if status2 == 200 and isinstance(data2, dict):
-                members = data2.get("roster") or []
+                members = _alliance_parts(data2)[1]
         embed = _alliance_deep_embed(tag, kid, members)
         if members and not any(_member_stats(m) for m in members if isinstance(m, dict)):
             embed.add_field(name="ℹ️", value="La API no devolvió desglose por miembro; "
@@ -6288,7 +6406,7 @@ class TkaOracle(commands.Cog):
             await self._secrets_reply(interaction, self._api_error(
                 status, f"el jugador `{fid}`") or _card("Error"), "watchlist")
             return
-        snap = _watch_snapshot(data.get("player", data), fid)
+        snap = _watch_snapshot(_player_from(data), fid)
         await asyncio.to_thread(self._watch_save, snap, interaction.user.id)
         embed = await self._secrets_embed("watchlist")
         embed.add_field(name="➕", value=f"**{snap['name']}** `{fid}` agregado. "
@@ -6331,7 +6449,7 @@ class TkaOracle(commands.Cog):
                                            no_cache=True)
             if status != 200 or not isinstance(data, dict):
                 continue
-            snap = _watch_snapshot(data.get("player", data), fid)
+            snap = _watch_snapshot(_player_from(data), fid)
             old = json.loads(last_json) if last_json else None
             lines.extend(_watch_diff(old, snap))
             await asyncio.to_thread(self._watch_save, snap)

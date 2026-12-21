@@ -121,3 +121,46 @@ def test_full_player_card_embed_fits_discord_limit():
     assert not clean.thumbnail.url
     plain = _embed_plain_text(clean)
     assert "Boruta4" in plain and "FID" in plain and "123456789" in plain
+
+
+def test_documented_wrapper_shapes():
+    from cogs.tka_oracle import (
+        _alliance_parts, _chief_gear_hidden, _parse_chief_gear,
+        _parse_heroes, _player_from, _prep_countdown_field, _card,
+        _latest_svs_row,
+    )
+    # Alianza documentada {alliance, members}, no {info, roster}
+    info, roster = _alliance_parts({
+        "alliance": {"abbr": "TKA", "name": "TheKingsAssemble",
+                     "power": 69_480_000_000, "count": 96,
+                     "leader_name": "Zakponeck", "power_rank": 1},
+        "members": [{"nick_name": "WahNah", "power": 1_070_000_000,
+                     "furnace_level": 55}]})
+    assert info["power"] == 69_480_000_000 and len(roster) == 1
+    # Equipo documentado {hidden, items:[slot,quality,tier,star]}
+    player = _player_from({"player": {"nick_name": "Zakponeck"},
+                           "chief_gear": {"hidden": False, "items": [
+                               {"slot": "cap", "name": "Cap", "quality": "legendary",
+                                "tier": 6, "star": 3, "strength_level": 3},
+                               {"slot": "weapon", "name": "Sword",
+                                "quality": "mythic", "tier": 6, "star": 2}]},
+                           "heroes": [{"name": "Molly", "level": 80,
+                                       "star": 5, "skill_levels": []}]})
+    pieces = _parse_chief_gear(player)
+    assert len(pieces) == 2 and pieces[0]["slot"] == "weapon"
+    assert not _chief_gear_hidden(player)
+    assert _chief_gear_hidden({"chief_gear": {"hidden": True, "items": []}})
+    assert _parse_chief_gear({"chief_gear": {"hidden": True, "items": []}}) == []
+    heroes = _parse_heroes(player)
+    assert heroes and heroes[0]["name"] == "Molly"
+    # Prep: historial pasado se etiqueta último, no próxima batalla
+    embed = _card("SvS")
+    history = {"svs": [{"opponent": 2162, "date": "2026-12-05T12:00:00Z",
+                        "prep": "won", "castle": "held",
+                        "prep_score": 1000, "opponent_prep_score": 900}]}
+    assert _latest_svs_row(history)["opponent"] == 2162
+    _prep_countdown_field(embed, "es", history=history)
+    text = "\n".join(f"{f.name}: {f.value}" for f in embed.fields)
+    assert "Último SvS registrado" in text
+    assert "Próxima batalla" not in text
+    assert "No es el rival actual" in text
