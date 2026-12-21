@@ -19,6 +19,7 @@ que Whiteout Stats repite una consulta gratis) y no pide el roster completo
 import asyncio
 import functools
 import inspect
+import json
 import logging
 import os
 import re
@@ -33,12 +34,13 @@ from datetime import datetime, timedelta, timezone
 import aiohttp
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from . import alliance_api_sync
 from .bot_level_mapping import format_furnace_level
 from .bot_restart import restart_process
 from .permission_handler import PermissionManager
+from .pimp_my_bot import confirm_timeout, menu_timeout
 
 logger = logging.getLogger("tka_oracle")
 
@@ -656,6 +658,7 @@ HELP_BODY = {
         "• **/instalaciones** `estado` `filtro` — instalaciones vulnerables, dueño, buff y coordenadas\n"
         "• **/svs-historial** `estado` — historial SvS gratis: preparación, castillo, rivales y rey\n"
         "• **/api-uso** — saldo de consultas Whiteout Stats (no gasta cuota)\n"
+        "• **/settings-secrets** — menú grande (admins): avisos instalaciones, comparar desglose, foto alianza, salud, cuota, historial, watchlist/escudo, resumen y guía\n"
         "• **/top** `estado` — top 10 de alianzas por poder\n"
         "• **/pulse** — resumen de tu estado y de la base del bot\n"
         "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
@@ -684,6 +687,7 @@ HELP_BODY = {
         "• **/instalaciones** `state` `filter` — vulnerable facilities, owner, buff and coordinates\n"
         "• **/svs-historial** `state` — free SvS history: prep, castle, opponents and king\n"
         "• **/api-uso** — Whiteout Stats request balance (does not spend quota)\n"
+        "• **/settings-secrets** — big menu (admins): facility alerts, breakdown compare, alliance photo, health, quota, history, watchlist/shield, weekly summary and guide\n"
         "• **/top** `state` — top 10 alliances by power\n"
         "• **/pulse** — summary of your state and the bot's database\n"
         "• **/transfers** — what we actually know about transfers (no invented dates)\n"
@@ -712,6 +716,7 @@ HELP_BODY = {
         "• **/instalaciones** `stan` `filtr` — podatne instalacje, właściciel, buff i współrzędne\n"
         "• **/svs-historial** `stan` — darmowa historia SvS: przygotowanie, zamek, rywale i król\n"
         "• **/api-uso** — saldo zapytań Whiteout Stats (nie zużywa limitu)\n"
+        "• **/settings-secrets** — duże menu (admini): alerty instalacji, porównanie podziału, zdjęcie sojuszu, zdrowie, limit, historia, watchlist/tarcza, podsumowanie i przewodnik\n"
         "• **/top** `stan` — top 10 sojuszy według mocy\n"
         "• **/pulse** — podsumowanie twojego stanu i bazy bota\n"
         "• **/transfers** — to, co naprawdę wiemy o transferach (bez wymyślonych dat)\n"
@@ -3436,6 +3441,342 @@ def _facility_line(f: dict) -> str:
             f"{dueno} · {estado}{tiempo}{buff_txt}")
 
 
+
+# --- Settings Secrets (2026-12-21) -------------------------------------------
+# Menú grande estilo Settings de WOSLand para las funciones extra gratuitas,
+# sin llenar Discord de comandos sueltos. Todo vive en db/users.sqlite
+# (tablas tka_secrets_*): sobrevive reinicios y entra en los respaldos.
+# Avisos SOLO si Brandon los activa en el menú y en el canal que él elija
+# (el canal donde pulse activar); por defecto todo apagado, cuota cuidada:
+# instalaciones cada 10 min (144/día), watchlist cada 30 min (máx. 12 FID,
+# 576/día peor caso) y uso de API sin gasto. Datos hasta ~1 h de retraso:
+# el escudo es el del último escaneo, no un radar en vivo.
+
+_SECRETS_PAGES = (
+    ("inicio", "🏠 Inicio", "Panel principal"),
+    ("guia", "📖 Guía de uso", "Cómo usar cada función"),
+    ("instalaciones", "🏰 Avisos instalaciones", "Vulnerables y por vencer"),
+    ("comparar", "⚖️ Comparar desglose", "Quién gana en cada apartado"),
+    ("foto", "📸 Foto de alianza", "Manual, con aviso de costo"),
+    ("salud", "❤️ Salud de alianzas", "Crecimiento y actividad"),
+    ("cuota", "📊 Cuota API", "Saldo y alerta de poca cuota"),
+    ("historial", "📈 Historial de poder", "Snapshots y cambio semanal"),
+    ("watchlist", "👀 Watchlist", "Jugadores y escudo vigilados"),
+    ("resumen", "🗓️ Resumen semanal", "Lo de la semana en una tarjeta"),
+    ("guias", "📚 Guías vivas", "Borrador con datos de hoy"),
+)
+_SECRETS_GUIDE = {
+    "inicio": ("📖 Guía — Settings Secrets",
+               "Este menú junta las funciones extra gratuitas sin comandos sueltos. "
+               "Elige una sección en el desplegable. Solo administradores pueden abrirlo "
+               "y solo quien lo abrió puede pulsar sus botones.\n\n"
+               "• **Avisos instalaciones**: avisa en el canal que elijas cuando una "
+               "instalación entre vulnerable o esté a <1 h de salir de protección.\n"
+               "• **Comparar desglose**: dos jugadores, apartado por apartado.\n"
+               "• **Foto de alianza**: manual y con confirmación; el desglose completo "
+               "cuesta 1 consulta diaria por miembro.\n"
+               "• **Salud de alianzas**: nuestras alianzas desde la base local + salud del estado.\n"
+               "• **Cuota API**: saldo gratis y alerta si queda poco.\n"
+               "• **Historial de poder**: guarda una foto al consultarlo y compara con la de hace ~7 días.\n"
+               "• **Watchlist**: vigila nombre, estado, alianza, horno, poder y escudo.\n"
+               "• **Resumen semanal**: tarjeta con lo medible de la semana.\n"
+               "• **Guías vivas**: borrador con datos de hoy; no se publica nada sin tu vista previa."),
+    "watchlist": ("👀 Guía — Watchlist y escudo",
+                  "Agrega por FID (más exacto) o nombre de TKA/ZUO/tka, máximo 12. "
+                  "Revisión cada 30 minutos solo si activas los avisos en un canal.\n\n"
+                  "El escudo sale de `shield_endtime` del último escaneo de Whiteout Stats: "
+                  "si está activo verás hasta cuándo; si ya venció, avisa que cayó; si no hay "
+                  "dato, dice **desconocido**, nunca que no tiene escudo. Los datos pueden "
+                  "tener hasta ~1 h de retraso, así que el aviso puede llegar tarde: no es "
+                  "un radar perfecto en vivo."),
+    "cuota": ("📊 Guía — Cuota y costos",
+              "Plan gratis: 60 consultas/min y 5,000/día por cuenta de Discord, "
+              "compartidas entre TKA bot y ORA TKA si usan la misma cuenta.\n\n"
+              "Costos de este menú si activas todo: instalaciones 144/día, watchlist "
+              "hasta 576/día (12 FID cada 30 min), uso de API 0. La foto de alianza "
+              "completa cuesta 1 por miembro y por eso pide confirmación. "
+              "La alerta avisa una vez al día si el saldo diario baja del 20%."),
+    "foto": ("📸 Guía — Foto de alianza",
+             "Primero se lee el roster para contar miembros y mostrar el costo. "
+             "Solo si confirmas se pide el desglose completo (`members_base`), que "
+             "cuesta 1 consulta diaria por miembro: TKA ≈97, las 127 cuentas ≈127. "
+             "Nunca se hace automático a diario."),
+}
+
+def _secrets_db():
+    os.makedirs("db", exist_ok=True)
+    conn = sqlite3.connect(_USER_LANG_DB, timeout=30.0)
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_secrets_config "
+                 "(key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_watchlist "
+                 "(fid INTEGER PRIMARY KEY, label TEXT, added_by INTEGER, "
+                 "added_at REAL, last_json TEXT, last_checked REAL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_power_snapshots "
+                 "(fid INTEGER, ts REAL, total INTEGER, json TEXT, "
+                 "PRIMARY KEY (fid, ts))")
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_facility_seen "
+                 "(fkey TEXT PRIMARY KEY, state TEXT, end_time INTEGER, seen_at REAL)")
+    return conn
+
+def _secrets_config_get(key, default=""):
+    try:
+        with closing(_secrets_db()) as conn:
+            row = conn.execute("SELECT value FROM tka_secrets_config WHERE key=?",
+                               (key,)).fetchone()
+            conn.commit()
+        return row[0] if row and row[0] is not None else default
+    except sqlite3.Error:
+        return default
+
+def _secrets_config_set(key, value):
+    try:
+        with closing(_secrets_db()) as conn:
+            conn.execute("INSERT OR REPLACE INTO tka_secrets_config VALUES (?,?)",
+                         (key, str(value)))
+            conn.commit()
+    except sqlite3.Error as exc:
+        logger.warning("Settings Secrets: no se pudo guardar %s: %s", key, exc)
+
+def _shield_state(player, now=None):
+    """('on'|'off'|'unknown', end_ts|None) desde shield_endtime."""
+    end = (player or {}).get("shield_endtime")
+    if not end:
+        return "unknown", None
+    try:
+        dt = datetime.fromisoformat(str(end).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    except (ValueError, OSError):
+        return "unknown", None
+    now = now or datetime.now(timezone.utc)
+    return ("on" if dt > now else "off"), int(dt.timestamp())
+
+def _watch_snapshot(player, fid):
+    alliance = player.get("alliance") or {}
+    state, end_ts = _shield_state(player)
+    return {
+        "fid": int(fid), "name": player.get("nick_name") or str(fid),
+        "kid": player.get("kid"), "alliance": alliance.get("abbr") or "",
+        "furnace": player.get("furnace_level"), "power": _int0(player.get("power")),
+        "shield": state, "shield_end": end_ts,
+        "x": player.get("x"), "y": player.get("y"),
+    }
+
+def _watch_diff(old, new):
+    """Líneas de cambio entre dos snapshots de watchlist; [] si nada cambió.
+    El escudo desconocido nunca se anuncia como caída."""
+    if not old:
+        return []
+    lines = []
+    name = new.get("name") or new.get("fid")
+    if old.get("name") != new.get("name"):
+        lines.append(f"✏️ **{old.get('name')}** ahora es **{name}**")
+    if old.get("kid") != new.get("kid"):
+        lines.append(f"🌍 **{name}** cambió de estado {old.get('kid')} → {new.get('kid')}")
+    if (old.get("alliance") or "") != (new.get("alliance") or ""):
+        lines.append(f"🏰 **{name}** cambió de alianza [{old.get('alliance') or '—'}] → [{new.get('alliance') or '—'}]")
+    if old.get("furnace") != new.get("furnace"):
+        lines.append(f"🔥 **{name}** horno {_furnace(old.get('furnace'))} → {_furnace(new.get('furnace'))}")
+    if old.get("shield") == "on" and new.get("shield") == "off":
+        lines.append(f"🛡️⚠️ **{name}** se quedó SIN escudo (vencía <t:{old.get('shield_end')}:R>) "
+                     f"en ({new.get('x')}, {new.get('y')}) · dato con hasta ~1 h de retraso")
+    elif old.get("shield") == "off" and new.get("shield") == "on":
+        lines.append(f"🛡️ **{name}** volvió a ponerse escudo hasta <t:{new.get('shield_end')}:R>")
+    return lines
+
+def _facility_key(kid, f):
+    return f"{kid}:{f.get('x')}:{f.get('y')}:{f.get('name')}"
+
+def _facility_alerts(facs, seen, kid=DEFAULT_KID, now_ts=None):
+    """(líneas, nuevo_seen): vulnerables nuevas o protección que vence <1 h.
+    `seen` es {fkey: (state, end_time)} de la revisión anterior."""
+    now_ts = now_ts or int(time.time())
+    lines, new_seen = [], {}
+    for f in facs or []:
+        if not isinstance(f, dict):
+            continue
+        key = _facility_key(kid, f)
+        state = f.get("state") or ("vulnerable" if f.get("is_vulnerable") else "?")
+        end = _int0(f.get("end_time")) or None
+        new_seen[key] = (state, end)
+        prev = seen.get(key)
+        vulnerable = state == "vulnerable" or bool(f.get("is_vulnerable"))
+        if vulnerable and (prev is None or prev[0] != "vulnerable"):
+            if prev is not None:  # la primera revisión solo siembra, no spamea
+                lines.append(f"⚔️ Entró vulnerable: {_facility_line(f)}")
+        elif state == "protected" and end and 0 < end - now_ts <= 3600:
+            if prev is None or not (prev[1] and 0 < prev[1] - now_ts <= 3600):
+                if prev is not None:
+                    lines.append(f"⏳ Sale de protección en <1 h: {_facility_line(f)}")
+    return lines, new_seen
+
+def _api_alert_needed(data, threshold_pct=20):
+    daily = (data or {}).get("daily") or {}
+    limit, remaining = _int0(daily.get("limit")), daily.get("remaining")
+    if not limit or remaining is None:
+        return False
+    return _int0(remaining) * 100 <= limit * threshold_pct
+
+def _compare_breakdown_embed(name1, data1, name2, data2):
+    embed = _card(f"⚖️ Desglose comparado — {name1} vs {name2}")
+    s1 = (data1 or {}).get("stats") or {}
+    s2 = (data2 or {}).get("stats") or {}
+    lines, wins1, wins2 = [], 0, 0
+    for key, label in _POWER_STATS:
+        v1 = (s1.get(key) or {}).get("value") if isinstance(s1.get(key), dict) else None
+        v2 = (s2.get(key) or {}).get("value") if isinstance(s2.get(key), dict) else None
+        if v1 is None and v2 is None:
+            continue
+        mark = "🤝"
+        if _int0(v1) > _int0(v2):
+            mark, wins1 = f"⬅️ {name1}", wins1 + 1
+        elif _int0(v2) > _int0(v1):
+            mark, wins2 = f"➡️ {name2}", wins2 + 1
+        lines.append(f"{label}: **{_power(v1)}** vs **{_power(v2)}** · {mark}")
+    embed.description = "\n".join(lines) if lines else "Whiteout Stats aún no recogió el desglose de alguno de los dos; inténtalo en unos minutos."
+    if lines:
+        embed.add_field(name="🏆 Apartados ganados",
+                        value=f"{name1}: **{wins1}** · {name2}: **{wins2}**", inline=False)
+    return embed
+
+def _local_alliance_health():
+    """[(tag, miembros, poder_total, poder_medio, horno_máx)] de la base local."""
+    try:
+        with closing(sqlite3.connect("db/users.sqlite", timeout=30.0)) as conn:
+            rows = conn.execute(
+                "SELECT alliance, COUNT(*), COALESCE(SUM(power),0), "
+                "COALESCE(AVG(power),0), COALESCE(MAX(furnace_lv),0) "
+                "FROM users GROUP BY alliance ORDER BY SUM(power) DESC").fetchall()
+    except sqlite3.Error:
+        return []
+    mapping = _alliance_map()
+    return [(_alliance_tag(a, mapping), int(n), int(total), int(avg), int(furn))
+            for a, n, total, avg, furn in rows]
+
+def _weekly_local_counts(days=7):
+    """Conteos locales medibles de la semana; {} si la DB no está."""
+    out = {}
+    try:
+        with closing(sqlite3.connect("db/users.sqlite", timeout=30.0)) as conn:
+            out["members"] = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            out["power"] = conn.execute(
+                "SELECT COALESCE(SUM(power),0) FROM users").fetchone()[0]
+    except sqlite3.Error:
+        pass
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        with closing(sqlite3.connect("db/changes.sqlite", timeout=30.0)) as conn:
+            out["name_changes"] = conn.execute(
+                "SELECT COUNT(*) FROM nickname_changes WHERE change_date >= ?",
+                (since,)).fetchone()[0]
+    except sqlite3.Error:
+        pass
+    return out
+
+class _SecretsModal(discord.ui.Modal):
+    """Modal genérico del menú: campos de texto y handler del cog."""
+    def __init__(self, cog, owner_id, title, fields, handler):
+        super().__init__(title=title[:45], timeout=menu_timeout())
+        self.cog, self.owner_id, self.handler = cog, owner_id, handler
+        self.inputs = {}
+        for key, label, placeholder in fields:
+            item = discord.ui.TextInput(label=label[:45], placeholder=placeholder[:100],
+                                        required=True, max_length=100)
+            self.inputs[key] = item
+            self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        values = {k: str(v.value).strip() for k, v in self.inputs.items()}
+        await getattr(self.cog, self.handler)(interaction, values)
+
+class SettingsSecretsView(discord.ui.View):
+    """Menú grande Settings Secrets: desplegable + botones por sección."""
+    def __init__(self, cog, owner_id, page="inicio"):
+        super().__init__(timeout=menu_timeout())
+        self.cog, self.owner_id, self.page = cog, owner_id, page
+        select = discord.ui.Select(
+            placeholder="Elige una sección de Settings Secrets…",
+            options=[discord.SelectOption(label=label, value=value,
+                                          description=desc,
+                                          default=(value == page))
+                     for value, label, desc in _SECRETS_PAGES],
+            row=0)
+        select.callback = self._on_select
+        self.add_item(select)
+        for label, action, style in self._buttons_for(page):
+            btn = discord.ui.Button(label=label, style=style, row=1)
+            btn.callback = self._make_callback(action)
+            self.add_item(btn)
+
+    @staticmethod
+    def _buttons_for(page):
+        primary, secondary, danger = (discord.ButtonStyle.primary,
+                                      discord.ButtonStyle.secondary,
+                                      discord.ButtonStyle.danger)
+        back = ("Back", "inicio", secondary)
+        return {
+            "inicio": [("📖 Guía", "guia", primary), ("👀 Watchlist", "watchlist", primary),
+                       ("🗓️ Resumen", "resumen", secondary)],
+            "guia": [("👀 Watchlist/Escudo", "guia_watchlist", primary),
+                     ("📊 Cuota", "guia_cuota", secondary), back],
+            "instalaciones": [("⚔️ Vulnerables ahora", "fac_now", primary),
+                              ("🔔 Avisos aquí", "fac_toggle", secondary), back],
+            "comparar": [("⚖️ Comparar dos", "cmp_modal", primary), back],
+            "foto": [("📸 Pedir foto", "foto_modal", primary), back],
+            "salud": [("🔄 Actualizar", "salud", primary), back],
+            "cuota": [("📊 Ver uso", "cuota_now", primary),
+                      ("🔔 Alerta aquí", "cuota_toggle", secondary), back],
+            "historial": [("📈 Ver historial", "hist_modal", primary), back],
+            "watchlist": [("➕ Agregar", "watch_add", primary),
+                          ("➖ Quitar", "watch_remove", secondary),
+                          ("🔄 Revisar ahora", "watch_check", primary),
+                          ("🔔 Avisos aquí", "watch_toggle", secondary), back],
+            "resumen": [("🗓️ Generar ahora", "resumen_now", primary),
+                        ("🔔 Semanal aquí", "resumen_toggle", secondary), back],
+            "guias": [("📚 Borrador de hoy", "guias_draft", primary), back],
+        }.get(page, [back])
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "Este menú es de quien lo abrió; abre el tuyo con /settings-secrets.",
+                ephemeral=True)
+            return False
+        return True
+
+    async def _on_select(self, interaction: discord.Interaction):
+        await self.cog._secrets_show(interaction, self.values[0]
+                                     if hasattr(self, "values") else
+                                     interaction.data["values"][0])
+
+    def _make_callback(self, action):
+        async def callback(interaction: discord.Interaction):
+            await self.cog._secrets_action(interaction, action)
+        return callback
+
+
+class _FotoConfirmView(discord.ui.View):
+    """Confirmación de costo antes de la foto completa de alianza."""
+    def __init__(self, cog, owner_id, kid, tag, n):
+        super().__init__(timeout=confirm_timeout())
+        self.cog, self.owner_id, self.kid, self.tag = cog, owner_id, kid, tag
+        confirm = discord.ui.Button(
+            label=f"Sí, gastar ~{n} consultas", style=discord.ButtonStyle.danger, row=0)
+        confirm.callback = self._confirm
+        self.add_item(confirm)
+        back = discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary, row=0)
+        back.callback = self._back
+        self.add_item(back)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.owner_id
+
+    async def _confirm(self, interaction: discord.Interaction):
+        await self.cog._secrets_foto_run(interaction, self.kid, self.tag)
+
+    async def _back(self, interaction: discord.Interaction):
+        await self.cog._secrets_show(interaction, "foto")
+
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
 
@@ -3453,6 +3794,12 @@ class TkaOracle(commands.Cog):
         self._user_lang: dict[int, str] = {}
         self._langs_loaded = False
         self._load_user_langs_once()
+        try:
+            asyncio.get_running_loop()
+            self._secrets_fast_loop.start()
+            self._secrets_watch_loop.start()
+        except RuntimeError:
+            pass
 
     def _load_user_langs_once(self) -> None:
         """Lee tka_user_lang a la caché (una vez por instancia). Si la DB
@@ -3515,6 +3862,8 @@ class TkaOracle(commands.Cog):
         return self._session
 
     async def cog_unload(self):
+        self._secrets_fast_loop.cancel()
+        self._secrets_watch_loop.cancel()
         if self._session and not self._session.closed:
             await self._session.close()
 
@@ -4883,6 +5232,568 @@ class TkaOracle(commands.Cog):
         embed.add_field(name="ℹ️", value="El límite es por cuenta de Discord y se comparte entre TKA bot y ORA TKA "
                         "si usan la misma cuenta. Consultar el uso no gasta cuota.", inline=False)
         await self._send(interaction, embed)
+
+
+    # -- /settings-secrets (menú grande de funciones extra) --
+
+    def _secrets_allowed(self, interaction) -> bool:
+        try:
+            is_admin, _ = PermissionManager.is_admin(interaction.user.id)
+            if is_admin:
+                return True
+        except Exception:
+            pass
+        perms = getattr(getattr(interaction, "user", None), "guild_permissions", None)
+        return bool(perms and perms.administrator)
+
+    async def _secrets_embed(self, page: str) -> discord.Embed:
+        cfg = lambda k: _secrets_config_get(k, "0") == "1"  # noqa: E731
+        if page == "guia":
+            title, body = _SECRETS_GUIDE["inicio"]
+            return _card(title, body)
+        if page == "instalaciones":
+            embed = _card("🏰 Avisos de instalaciones — Estado 2087")
+            embed.description = ("Avisa cuando una instalación entre vulnerable o esté a "
+                                 "<1 h de salir de protección. Revisión cada 10 min "
+                                 "(144 consultas/día) solo si está activado.")
+            _field(embed, "Avisos", "✅ activados" if cfg("fac_alerts") else "⏸️ apagados")
+            _field(embed, "Canal", f"<#{_secrets_config_get('alert_channel_id')}>" if _secrets_config_get("alert_channel_id") else "—")
+            return embed
+        if page == "comparar":
+            return _card("⚖️ Comparar desglose",
+                         "Dos jugadores apartado por apartado: tropas, edificios, "
+                         "investigación, héroes, equipo, amuletos, mascotas y expertos, "
+                         "con quién gana cada apartado. Por FID o nombre de TKA/ZUO/tka.")
+        if page == "foto":
+            return _card("📸 Foto de alianza (manual)",
+                         "Primero cuento miembros y te muestro el costo; solo si confirmas "
+                         "se pide el desglose completo (1 consulta diaria por miembro). "
+                         "Nunca automático a diario.")
+        if page == "salud":
+            embed = _card("❤️ Salud de alianzas")
+            rows = await asyncio.to_thread(_local_alliance_health)
+            if rows:
+                embed.add_field(name="Nuestras alianzas (base local del bot)",
+                                value="\n".join(
+                                    f"**[{tag}]** {n} miembros · poder {_power(total)} · "
+                                    f"medio {_power(avg)} · horno máx {_furnace(furn)}"
+                                    for tag, n, total, avg, furn in rows), inline=False)
+            status, data = await self._get(f"/states/{DEFAULT_KID}")
+            if status == 200 and isinstance(data, dict):
+                _state_health_fields(embed, data.get("state", data))
+            else:
+                embed.add_field(name="Estado 2087", value="Sin datos de Whiteout Stats ahora.", inline=False)
+            return embed
+        if page == "cuota":
+            embed = _card("📊 Cuota API Whiteout Stats")
+            embed.description = "Saldo gratis 60/min · 5,000/día, compartido con ORA TKA si usa la misma cuenta."
+            _field(embed, "Alerta poca cuota", "✅ activada" if cfg("api_alerts") else "⏸️ apagada")
+            _field(embed, "Umbral", "20% del saldo diario, 1 aviso/día")
+            return embed
+        if page == "historial":
+            return _card("📈 Historial de poder",
+                         "Al consultar un jugador se guarda una foto de su desglose y se "
+                         "compara con la más cercana a hace 7 días. Sin consultas extra: "
+                         "solo se guarda cuando tú lo pides.")
+        if page == "watchlist":
+            embed = _card("👀 Watchlist — jugadores vigilados")
+            rows = await asyncio.to_thread(self._watch_rows)
+            if rows:
+                lines = []
+                for fid, label, last_json, _checked in rows:
+                    snap = json.loads(last_json) if last_json else {}
+                    shield = {"on": f"🛡️ hasta <t:{snap.get('shield_end')}:R>",
+                              "off": "⚠️ sin escudo", "unknown": "🛡️ desconocido"}.get(
+                                  snap.get("shield"), "sin revisar")
+                    lines.append(f"**{snap.get('name') or label or fid}** `{fid}` · "
+                                 f"[{snap.get('alliance') or '—'}] estado {snap.get('kid', '—')} · "
+                                 f"{_power(snap.get('power'))} · {shield}")
+                embed.add_field(name=f"Vigilados ({len(rows)}/12)",
+                                value="\n".join(lines), inline=False)
+            else:
+                embed.description = "Nadie vigilado todavía. Agrega por FID o nombre (máx. 12)."
+            _field(embed, "Avisos cada 30 min", "✅ activados" if cfg("watch_alerts") else "⏸️ apagados")
+            embed.add_field(name="⚠️ Escudo", value="Dato del último escaneo, hasta ~1 h de "
+                            "retraso. Desconocido ≠ sin escudo.", inline=False)
+            return embed
+        if page == "resumen":
+            embed = _card("🗓️ Resumen semanal TKA")
+            embed.description = "Tarjeta con lo medible: miembros, poder local, cambios de nombre, salud del estado, instalaciones vulnerables y cuota."
+            _field(embed, "Automático semanal", "✅ activado" if cfg("weekly_alerts") else "⏸️ apagado")
+            return embed
+        if page == "guias":
+            return _card("📚 Guías vivas",
+                         "Genera un **borrador** con datos de hoy (instalaciones, SvS, "
+                         "salud del estado). No se publica nada: tú revisas la vista "
+                         "previa y decides dónde va, como siempre.")
+        embed = _card("🔐 Settings Secrets — TKA BOT")
+        embed.description = ("Menú de funciones extra gratuitas, estilo Settings de WOSLand "
+                             "para no llenar Discord de comandos. Elige una sección abajo.\n\n"
+                             "🏰 Instalaciones · ⚖️ Comparar · 📸 Foto alianza · ❤️ Salud · "
+                             "📊 Cuota · 📈 Historial · 👀 Watchlist · 🗓️ Resumen · 📚 Guías")
+        _field(embed, "Avisos instalaciones", "✅" if cfg("fac_alerts") else "⏸️")
+        _field(embed, "Avisos watchlist", "✅" if cfg("watch_alerts") else "⏸️")
+        _field(embed, "Alerta cuota", "✅" if cfg("api_alerts") else "⏸️")
+        _field(embed, "Resumen semanal", "✅" if cfg("weekly_alerts") else "⏸️")
+        return embed
+
+    async def _secrets_show(self, interaction, page):
+        await interaction.response.defer()
+        embed = await self._secrets_embed(page)
+        await interaction.edit_original_response(
+            embed=_sanitize_embed(embed),
+            view=SettingsSecretsView(self, interaction.user.id, page))
+
+    async def _secrets_reply(self, interaction, embed, page):
+        await interaction.edit_original_response(
+            embed=_sanitize_embed(embed),
+            view=SettingsSecretsView(self, interaction.user.id, page))
+
+    def _watch_rows(self):
+        try:
+            with closing(_secrets_db()) as conn:
+                rows = conn.execute(
+                    "SELECT fid, label, last_json, last_checked FROM tka_watchlist "
+                    "ORDER BY added_at").fetchall()
+                conn.commit()
+            return rows
+        except sqlite3.Error:
+            return []
+
+    async def _toggle_alert(self, interaction, key, label, page):
+        await interaction.response.defer()
+        on = _secrets_config_get(key, "0") != "1"
+        await asyncio.to_thread(_secrets_config_set, key, "1" if on else "0")
+        if on and getattr(interaction, "channel_id", None):
+            await asyncio.to_thread(_secrets_config_set, "alert_channel_id",
+                                    str(interaction.channel_id))
+        embed = await self._secrets_embed(page)
+        embed.add_field(name="🔔", value=f"{label}: {'✅ activados en este canal' if on else '⏸️ apagados'}",
+                        inline=False)
+        await self._secrets_reply(interaction, embed, page)
+
+    async def _secrets_action(self, interaction, action):
+        if action in ("inicio", "guia", "salud"):
+            await self._secrets_show(interaction, action)
+            return
+        if action in ("guia_watchlist", "guia_cuota"):
+            await interaction.response.defer()
+            title, body = _SECRETS_GUIDE[action.removeprefix("guia_")]
+            await self._secrets_reply(interaction, _card(title, body), "guia")
+            return
+        if action == "fac_toggle":
+            await self._toggle_alert(interaction, "fac_alerts", "Avisos de instalaciones", "instalaciones")
+            return
+        if action == "watch_toggle":
+            await self._toggle_alert(interaction, "watch_alerts", "Avisos de watchlist", "watchlist")
+            return
+        if action == "cuota_toggle":
+            await self._toggle_alert(interaction, "api_alerts", "Alerta de cuota", "cuota")
+            return
+        if action == "resumen_toggle":
+            await self._toggle_alert(interaction, "weekly_alerts", "Resumen semanal", "resumen")
+            return
+        if action == "cmp_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Comparar desglose",
+                [("j1", "Jugador 1 (nombre o FID)", "Zakponeck"),
+                 ("j2", "Jugador 2 (nombre o FID)", "Boruta4")], "_secrets_compare"))
+            return
+        if action == "foto_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Foto de alianza",
+                [("kid", "Estado", "2087"), ("tag", "Tag de alianza", "TKA")],
+                "_secrets_foto_warn"))
+            return
+        if action == "hist_modal":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Historial de poder",
+                [("jugador", "Jugador (nombre o FID)", "Zakponeck")], "_secrets_history"))
+            return
+        if action == "watch_add":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Agregar a watchlist",
+                [("jugador", "Jugador (nombre o FID)", "FID exacto si es de otro estado")],
+                "_secrets_watch_add"))
+            return
+        if action == "watch_remove":
+            await interaction.response.send_modal(_SecretsModal(
+                self, interaction.user.id, "Quitar de watchlist",
+                [("fid", "FID a quitar", "123456789")], "_secrets_watch_remove"))
+            return
+        await interaction.response.defer()
+        if action == "fac_now":
+            status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
+                                           {"wait": 5, "vulnerable": "true"})
+            embed = _card("🏰 Instalaciones vulnerables ahora — 2087")
+            if status == 200 and isinstance(data, dict):
+                facs = [f for f in (data.get("facilities") or []) if isinstance(f, dict)]
+                embed.description = "\n".join(_facility_line(f) for f in facs[:15]) or "Ninguna vulnerable ahora."
+            else:
+                embed = self._api_error(status, "las instalaciones") or embed
+            await self._secrets_reply(interaction, embed, "instalaciones")
+        elif action == "cuota_now":
+            status, data = await self._get("/usage", no_cache=True)
+            embed = _card("📊 Uso de la API Whiteout Stats")
+            if status == 200 and isinstance(data, dict):
+                _field(embed, "Plan", "Frosty" if data.get("frosty") else "Gratis")
+                for key, label in (("minute", "Por minuto"), ("daily", "Por día")):
+                    b = data.get(key) or {}
+                    _field(embed, label, f"Quedan **{_num(b.get('remaining'))}** de {_num(b.get('limit'))} · reinicia {b.get('resets_at') or '—'}")
+            else:
+                embed = self._api_error(status, "el uso de la API") or embed
+            await self._secrets_reply(interaction, embed, "cuota")
+        elif action == "watch_check":
+            lines = await self._check_watchlist()
+            embed = await self._secrets_embed("watchlist")
+            embed.add_field(name="🔄 Revisión ahora",
+                            value="\n".join(lines) if lines else "Sin cambios desde la última revisión.",
+                            inline=False)
+            await self._secrets_reply(interaction, embed, "watchlist")
+        elif action == "resumen_now":
+            await self._secrets_reply(interaction, await self._weekly_embed(), "resumen")
+        elif action == "guias_draft":
+            await self._secrets_reply(interaction, await self._guide_draft_embed(), "guias")
+
+    async def _secrets_compare(self, interaction, values):
+        await interaction.response.defer()
+        fid1, err1, _ = await self._resolve_fid(values["j1"])
+        fid2, err2, _ = await self._resolve_fid(values["j2"])
+        if err1 or err2 or fid1 == fid2:
+            await self._secrets_reply(interaction, _error_embed(
+                "No pude comparar", err1 or err2 or "Son el mismo jugador."), "comparar")
+            return
+        (st1, d1), (st2, d2) = await asyncio.gather(
+            self._get(f"/players/{fid1}/stats", {"wait": 20}),
+            self._get(f"/players/{fid2}/stats", {"wait": 20}))
+        if st1 != 200 or st2 != 200:
+            await self._secrets_reply(interaction, self._api_error(
+                st1 if st1 != 200 else st2, "el desglose") or _card("Error"), "comparar")
+            return
+        await asyncio.gather(asyncio.to_thread(self._record_snapshot, fid1, d1),
+                             asyncio.to_thread(self._record_snapshot, fid2, d2))
+        await self._secrets_reply(interaction, _compare_breakdown_embed(
+            d1.get("nick_name") or str(fid1), d1,
+            d2.get("nick_name") or str(fid2), d2), "comparar")
+
+    async def _secrets_foto_warn(self, interaction, values):
+        await interaction.response.defer()
+        kid = int(values["kid"]) if values["kid"].isdigit() else DEFAULT_KID
+        tag = values["tag"].strip()
+        status, data = await self._get_alliance(kid, tag)
+        if status != 200 or not isinstance(data, dict):
+            await self._secrets_reply(interaction, self._api_error(
+                status, f"la alianza [{tag}]") or _card("Error"), "foto")
+            return
+        info, roster = data.get("info", data), data.get("roster") or []
+        n = int(info.get("count") or len(roster) or 0)
+        embed = _card(f"📸 Foto de [{tag}] — confirma el costo")
+        embed.description = (f"Miembros: **{n}**. El desglose completo cuesta "
+                             f"**~{n} consultas diarias** (1 por miembro) de las 5,000 gratis, "
+                             "compartidas con ORA TKA. ¿Lo pido?")
+        view = _FotoConfirmView(self, interaction.user.id, kid, tag, n)
+        await interaction.edit_original_response(embed=_sanitize_embed(embed), view=view)
+
+    async def _secrets_foto_run(self, interaction, kid, tag):
+        await interaction.response.defer()
+        status, data = await self._get(f"/alliances/{kid}/{tag}",
+                                       {"include": "info,members_base"}, no_cache=True)
+        embed = _card(f"📸 Foto completa [{tag}] — Estado {kid}")
+        members = []
+        if status == 200 and isinstance(data, dict):
+            members = data.get("members_base") or data.get("members") or data.get("roster") or []
+        if not members:
+            status2, data2 = await self._get_alliance(kid, tag)
+            if status2 == 200 and isinstance(data2, dict):
+                members = data2.get("roster") or []
+                embed.add_field(name="ℹ️", value="La API no devolvió desglose por miembro; "
+                                "esta foto es del roster (sin gasto por miembro).", inline=False)
+        members = [m for m in members if isinstance(m, dict)]
+        if not members:
+            embed.description = "Sin miembros en la respuesta de Whiteout Stats."
+        else:
+            powers = sorted((_int0(m.get("power")) for m in members), reverse=True)
+            _field(embed, "Miembros", len(members))
+            _field(embed, "Poder total", _power(sum(powers)))
+            _field(embed, "Poder medio", _power(sum(powers) // len(powers)))
+            _field(embed, "Mediana", _power(powers[len(powers) // 2]))
+            top = sorted(members, key=lambda m: _int0(m.get("power")), reverse=True)[:10]
+            embed.add_field(name="🔝 Top 10", value="\n".join(
+                f"**{m.get('nick_name', '?')}** — {_power(m.get('power'))} · {_furnace(m.get('furnace_level'))}"
+                for m in top), inline=False)
+        await self._secrets_reply(interaction, embed, "foto")
+
+    def _record_snapshot(self, fid, data):
+        stats = (data or {}).get("stats") or {}
+        total = sum(_int0((stats.get(k) or {}).get("value"))
+                    for k in ("troop_power", "building_power", "research_power",
+                              "hero_total_power", "chief_gear_power",
+                              "chief_charm_power", "pet_power", "expert_power")
+                    if isinstance(stats.get(k), dict))
+        if not total:
+            return
+        try:
+            with closing(_secrets_db()) as conn:
+                conn.execute("INSERT OR REPLACE INTO tka_power_snapshots VALUES (?,?,?,?)",
+                             (int(fid), time.time(), total, json.dumps(stats)))
+                conn.commit()
+        except sqlite3.Error:
+            pass
+
+    async def _secrets_history(self, interaction, values):
+        await interaction.response.defer()
+        fid, error, _ = await self._resolve_fid(values["jugador"])
+        if error:
+            await self._secrets_reply(interaction, _error_embed("No lo encontré", error), "historial")
+            return
+        status, data = await self._get(f"/players/{fid}/stats", {"wait": 20})
+        if status != 200 or not isinstance(data, dict):
+            await self._secrets_reply(interaction, self._api_error(
+                status, "el desglose") or _card("Error"), "historial")
+            return
+        await asyncio.to_thread(self._record_snapshot, fid, data)
+        rows = await asyncio.to_thread(self._snapshot_rows, fid)
+        embed = _card(f"📈 Historial de poder — {data.get('nick_name') or fid}")
+        lines = _power_breakdown_lines(data)
+        embed.description = "\n".join(lines) or "Aún sin desglose recogido; foto guardada cuando haya datos."
+        if rows:
+            now_ts, now_total = rows[0]
+            week = min(rows, key=lambda r: abs((now_ts - r[0]) - 7 * 86400))
+            if week[0] < now_ts - 86400:
+                delta = now_total - week[1]
+                _field(embed, "Cambio vs foto anterior", f"{'+' if delta >= 0 else ''}{_power(delta)} "
+                       f"(<t:{int(week[0])}:R> → ahora, total desglose {_power(now_total)})")
+            embed.add_field(name="Fotos guardadas", value="\n".join(
+                f"<t:{int(ts)}:d> — {_power(total)}" for ts, total in rows[:8]), inline=False)
+        await self._secrets_reply(interaction, embed, "historial")
+
+    def _snapshot_rows(self, fid):
+        try:
+            with closing(_secrets_db()) as conn:
+                rows = conn.execute(
+                    "SELECT ts, total FROM tka_power_snapshots WHERE fid=? "
+                    "ORDER BY ts DESC LIMIT 30", (int(fid),)).fetchall()
+                conn.commit()
+            return [(float(ts), int(total)) for ts, total in rows]
+        except sqlite3.Error:
+            return []
+
+    async def _secrets_watch_add(self, interaction, values):
+        await interaction.response.defer()
+        rows = await asyncio.to_thread(self._watch_rows)
+        fid, error, _ = await self._resolve_fid(values["jugador"])
+        if error:
+            await self._secrets_reply(interaction, _error_embed("No lo encontré", error), "watchlist")
+            return
+        if len(rows) >= 12 and fid not in [r[0] for r in rows]:
+            await self._secrets_reply(interaction, _error_embed(
+                "Watchlist llena", "Máximo 12 para cuidar la cuota gratis. Quita uno primero."),
+                "watchlist")
+            return
+        status, data = await self._get(f"/players/{fid}", {"include": "base"})
+        if status != 200 or not isinstance(data, dict):
+            await self._secrets_reply(interaction, self._api_error(
+                status, f"el jugador `{fid}`") or _card("Error"), "watchlist")
+            return
+        snap = _watch_snapshot(data.get("player", data), fid)
+        await asyncio.to_thread(self._watch_save, snap, interaction.user.id)
+        embed = await self._secrets_embed("watchlist")
+        embed.add_field(name="➕", value=f"**{snap['name']}** `{fid}` agregado. "
+                        f"Escudo: {snap['shield']}.", inline=False)
+        await self._secrets_reply(interaction, embed, "watchlist")
+
+    def _watch_save(self, snap, added_by=0):
+        try:
+            with closing(_secrets_db()) as conn:
+                conn.execute(
+                    "INSERT INTO tka_watchlist VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT(fid) DO UPDATE SET label=excluded.label, "
+                    "last_json=excluded.last_json, last_checked=excluded.last_checked",
+                    (snap["fid"], snap["name"], int(added_by or 0), time.time(),
+                     json.dumps(snap), time.time()))
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.warning("Watchlist: no se pudo guardar %s: %s", snap.get("fid"), exc)
+
+    async def _secrets_watch_remove(self, interaction, values):
+        await interaction.response.defer()
+        fid = int(values["fid"]) if values["fid"].isdigit() else 0
+        def _delete():
+            with closing(_secrets_db()) as conn:
+                cur = conn.execute("DELETE FROM tka_watchlist WHERE fid=?", (fid,))
+                conn.commit()
+                return cur.rowcount
+        removed = await asyncio.to_thread(_delete)
+        embed = await self._secrets_embed("watchlist")
+        embed.add_field(name="➖", value=f"`{fid}` {'quitado' if removed else 'no estaba en la lista'}.",
+                        inline=False)
+        await self._secrets_reply(interaction, embed, "watchlist")
+
+    async def _check_watchlist(self):
+        """Revisa vigilados y devuelve líneas de cambio (actualiza snapshots)."""
+        rows = await asyncio.to_thread(self._watch_rows)
+        lines = []
+        for fid, _label, last_json, _checked in rows:
+            status, data = await self._get(f"/players/{fid}", {"include": "base"},
+                                           no_cache=True)
+            if status != 200 or not isinstance(data, dict):
+                continue
+            snap = _watch_snapshot(data.get("player", data), fid)
+            old = json.loads(last_json) if last_json else None
+            lines.extend(_watch_diff(old, snap))
+            await asyncio.to_thread(self._watch_save, snap)
+        return lines
+
+    async def _weekly_embed(self):
+        counts = await asyncio.to_thread(_weekly_local_counts)
+        embed = _card("🗓️ Resumen semanal TKA")
+        _field(embed, "Miembros rastreados", _num(counts.get("members")))
+        _field(embed, "Poder local total", _power(counts.get("power")))
+        if counts.get("name_changes") is not None:
+            _field(embed, "Cambios de nombre 7d", _num(counts.get("name_changes")))
+        rows = await asyncio.to_thread(_local_alliance_health)
+        if rows:
+            embed.add_field(name="Alianzas", value="\n".join(
+                f"**[{tag}]** {n} · {_power(total)}" for tag, n, total, _a, _f in rows),
+                inline=False)
+        status, data = await self._get(f"/states/{DEFAULT_KID}")
+        if status == 200 and isinstance(data, dict):
+            _state_health_fields(embed, data.get("state", data))
+        status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
+                                       {"vulnerable": "true"})
+        if status == 200 and isinstance(data, dict):
+            facs = data.get("facilities") or []
+            _field(embed, "Instalaciones vulnerables", len(facs))
+        status, data = await self._get("/usage", no_cache=True)
+        if status == 200 and isinstance(data, dict):
+            daily = data.get("daily") or {}
+            _field(embed, "Cuota diaria restante",
+                   f"{_num(daily.get('remaining'))} de {_num(daily.get('limit'))}")
+        embed.add_field(name="ℹ️", value="Solo lo medible gratis; puntos de eventos "
+                        "SvS/Officer/King/Armament/Brothers no están en la API gratuita.",
+                        inline=False)
+        return embed
+
+    async def _guide_draft_embed(self):
+        embed = _card("📚 Borrador de guía viva — NO publicado")
+        embed.description = "Vista previa con datos de hoy. Nada se publica hasta que tú lo apruebes."
+        status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
+                                       {"vulnerable": "true"})
+        if status == 200 and isinstance(data, dict):
+            facs = [f for f in (data.get("facilities") or []) if isinstance(f, dict)][:8]
+            embed.add_field(name="🏰 Vulnerables ahora", value="\n".join(
+                _facility_line(f) for f in facs) or "Ninguna.", inline=False)
+        status, data = await self._get(f"/states/{DEFAULT_KID}/svs/history")
+        if status == 200 and isinstance(data, dict):
+            _field(embed, "⚔️ SvS historial",
+                   f"Prep {data.get('prep_won', '—')}–{data.get('prep_lost', '—')} · "
+                   f"Castillo tomados {data.get('castle_won', '—')}")
+        status, data = await self._get(f"/states/{DEFAULT_KID}")
+        if status == 200 and isinstance(data, dict):
+            _state_health_fields(embed, data.get("state", data))
+        return embed
+
+    async def _alert_channel(self):
+        cid = _secrets_config_get("alert_channel_id", "")
+        if not cid.isdigit():
+            return None
+        channel = self.bot.get_channel(int(cid))
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(int(cid))
+            except Exception:
+                channel = None
+        return channel
+
+    async def _send_alert(self, title, lines):
+        channel = await self._alert_channel()
+        if channel is None or not lines:
+            return
+        embed = _card(title)
+        embed.description = "\n".join(lines)[:4000]
+        try:
+            await channel.send(embed=_sanitize_embed(embed))
+        except Exception as exc:
+            logger.warning("Settings Secrets: no se pudo avisar: %s", exc)
+
+    @tasks.loop(minutes=10)
+    async def _secrets_fast_loop(self):
+        try:
+            if _secrets_config_get("fac_alerts", "0") == "1":
+                status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
+                                               {"wait": 5}, no_cache=True)
+                if status == 200 and isinstance(data, dict):
+                    seen = await asyncio.to_thread(self._facility_seen_load)
+                    lines, new_seen = _facility_alerts(data.get("facilities") or [], seen)
+                    await asyncio.to_thread(self._facility_seen_save, new_seen)
+                    await self._send_alert("🏰 Instalaciones — aviso", lines)
+            if _secrets_config_get("api_alerts", "0") == "1":
+                status, data = await self._get("/usage", no_cache=True)
+                today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                if (status == 200 and _api_alert_needed(data)
+                        and _secrets_config_get("last_api_alert_day") != today):
+                    await asyncio.to_thread(_secrets_config_set, "last_api_alert_day", today)
+                    daily = data.get("daily") or {}
+                    await self._send_alert("📊 Cuota API baja", [
+                        f"Quedan **{_num(daily.get('remaining'))}** de {_num(daily.get('limit'))} "
+                        "consultas hoy. ORA TKA comparte el saldo si usa la misma cuenta."])
+            if _secrets_config_get("weekly_alerts", "0") == "1":
+                now = datetime.now(timezone.utc)
+                week = now.strftime("%G-W%V")
+                if (now.weekday() == 0 and now.hour >= 14
+                        and _secrets_config_get("last_weekly_week") != week):
+                    await asyncio.to_thread(_secrets_config_set, "last_weekly_week", week)
+                    channel = await self._alert_channel()
+                    if channel is not None:
+                        await channel.send(embed=_sanitize_embed(await self._weekly_embed()))
+        except Exception:
+            logger.exception("Settings Secrets: loop rápido falló")
+
+    @tasks.loop(minutes=30)
+    async def _secrets_watch_loop(self):
+        try:
+            if _secrets_config_get("watch_alerts", "0") == "1":
+                lines = await self._check_watchlist()
+                await self._send_alert("👀 Watchlist — cambios", lines)
+        except Exception:
+            logger.exception("Settings Secrets: loop watchlist falló")
+
+    def _facility_seen_load(self):
+        try:
+            with closing(_secrets_db()) as conn:
+                rows = conn.execute(
+                    "SELECT fkey, state, end_time FROM tka_facility_seen").fetchall()
+                conn.commit()
+            return {k: (s, e) for k, s, e in rows}
+        except sqlite3.Error:
+            return {}
+
+    def _facility_seen_save(self, seen):
+        try:
+            with closing(_secrets_db()) as conn:
+                conn.execute("DELETE FROM tka_facility_seen")
+                conn.executemany(
+                    "INSERT INTO tka_facility_seen VALUES (?,?,?,?)",
+                    [(k, s, e, time.time()) for k, (s, e) in seen.items()])
+                conn.commit()
+        except sqlite3.Error:
+            pass
+
+    @app_commands.command(name="settings-secrets",
+                          description="Menú grande: instalaciones, watchlist, cuota, historial, resumen y guía.")
+    @_always_reply(timeout=60)
+    async def settings_secrets(self, interaction: discord.Interaction):
+        if not self._secrets_allowed(interaction):
+            await interaction.response.send_message(embed=_error_embed(
+                "Solo administradores",
+                "Settings Secrets es solo para administradores del bot/servidor."),
+                ephemeral=True)
+            return
+        embed = await self._secrets_embed("inicio")
+        await interaction.response.send_message(
+            embed=_sanitize_embed(embed),
+            view=SettingsSecretsView(self, interaction.user.id, "inicio"),
+            ephemeral=True)
 
 
     # -- /tka-oracle (ayuda) --
