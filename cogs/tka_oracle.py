@@ -818,7 +818,8 @@ def _card(title: str, description: str = "", lang: str = "es") -> discord.Embed:
 
 
 def _field(embed: discord.Embed, name: str, value, inline: bool = True) -> None:
-    embed.add_field(name=name, value=str(value) if value not in (None, "") else "—", inline=inline)
+    v = str(value) if value not in (None, "") else "—"
+    embed.add_field(name=str(name)[:256], value=v[:1024], inline=inline)
 
 
 def _as_list(value) -> list:
@@ -3516,8 +3517,16 @@ class TkaOracle(commands.Cog):
                 await interaction.followup.send(embed=embed)
             else:
                 await interaction.response.send_message(embed=embed)
-        except Exception as exc:  # interacción expirada, canal borrado, etc.
+        except Exception as exc:  # embed inválido/expirada/canal borrado
             logger.warning("TKA Oracle: no se pudo responder la interacción: %s", exc)
+            try:
+                texto = (embed.title or "TKA Oracle")[:1900]
+                if interaction.response.is_done():
+                    await interaction.followup.send(content=texto)
+                else:
+                    await interaction.response.send_message(content=texto)
+            except Exception:
+                pass
 
     async def _send_file(self, interaction: discord.Interaction,
                          png: bytes, filename: str, content: str):
@@ -3599,7 +3608,7 @@ class TkaOracle(commands.Cog):
 
     @app_commands.command(name="jugador", description="Tarjeta estilo Oracle: poder, horno, kills, laberinto, transfer, ranks y alianza.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
-    @_always_reply(timeout=30)
+    @_always_reply(timeout=90)
     async def jugador(self, interaction: discord.Interaction, jugador: str):
         await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
@@ -3607,10 +3616,15 @@ class TkaOracle(commands.Cog):
         if error:
             await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
             return
-        (status, data), (_st_stats, stats_data) = await asyncio.gather(
-            self._get(f"/players/{fid}", {"include": "base,ranks,chief_gear,troops"}),
-            self._get(f"/players/{fid}/stats"),
-        )
+        status, data = await self._get(
+            f"/players/{fid}", {"include": "base,ranks,chief_gear,troops"})
+        # El desglose es opcional: nunca debe colgar la tarjeta principal.
+        # /stats puede tardar/encolar escaneo; si no llega en 8 s se omite.
+        try:
+            _st_stats, stats_data = await asyncio.wait_for(
+                self._get(f"/players/{fid}/stats"), timeout=8)
+        except Exception:
+            _st_stats, stats_data = 503, None
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(
                 status, _t(lang, "what_player", fid=fid), lang))
@@ -3657,7 +3671,7 @@ class TkaOracle(commands.Cog):
                 _field(embed, _t(lang, "f_transfer"), value)
             other = _other_rank_lines(ranks)
             if other:
-                embed.add_field(name=_t(lang, "f_other_ranks"), value="\n".join(other[:5]), inline=False)
+                embed.add_field(name=_t(lang, "f_other_ranks"), value="\n".join(other[:5])[:1024], inline=False)
         troops = p.get("troops") or {}
         if troops:
             partes = []
@@ -3665,19 +3679,19 @@ class TkaOracle(commands.Cog):
                 if isinstance(info, dict):
                     partes.append(f"{nombre}: T{info.get('tier', '?')} FC{info.get('fire_crystal', '?')}")
             if partes:
-                embed.add_field(name=_t(lang, "f_troops"), value="\n".join(partes), inline=False)
+                embed.add_field(name=_t(lang, "f_troops"), value="\n".join(partes)[:1024], inline=False)
         gear_text = _chief_gear_text(p, lang)
         embed.add_field(
             name=_t(lang, "f_chief"),
-            value=gear_text if gear_text else _t(lang, "gear_unavailable"),
+            value=(gear_text[:1024] if gear_text else _t(lang, "gear_unavailable")),
             inline=False,
         )
         breakdown = _power_breakdown_lines(stats_data if _st_stats == 200 else None)
         if breakdown:
-            embed.add_field(name="⚡ Desglose de poder", value="\n".join(breakdown), inline=False)
+            embed.add_field(name="⚡ Desglose de poder", value="\n".join(breakdown)[:1024], inline=False)
         embed.add_field(name=_t(lang, "f_fid"), value=f"`{p.get('fid', fid)}`", inline=False)
         if note:
-            embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+            embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
         embed.set_footer(text=_t(lang, "footer_card"))
         await self._send(interaction, embed)
         # La tarjeta de imagen del equipo (misma consulta, sin pedir
@@ -4326,7 +4340,7 @@ class TkaOracle(commands.Cog):
                 inline=False,
             )
             if note:
-                embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+                embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
             embed.set_footer(text=_t(lang, "footer_card"))
             await self._send(interaction, embed)
         except Exception as exc:  # nunca dejar un defer sin respuesta
@@ -4637,7 +4651,7 @@ class TkaOracle(commands.Cog):
                 )
             embed.set_footer(text=_t(lang, "footer_namewatch"))
             if note:
-                embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+                embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
             await self._send(interaction, embed)
         except Exception as exc:  # nunca dejar un defer sin respuesta
             logger.exception("TKA Oracle: /namewatch %s falló: %s", jugador, exc)
@@ -4677,7 +4691,7 @@ class TkaOracle(commands.Cog):
             embed.description = ("Whiteout Stats todavía no ha recogido el desglose de este jugador; "
                                  "la consulta ya quedó en cola. Inténtalo de nuevo en unos minutos.")
         if note:
-            embed.add_field(name=_t(lang, "f_dup"), value=note, inline=False)
+            embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
         await self._send(interaction, embed)
 
     @poder.autocomplete("jugador")
