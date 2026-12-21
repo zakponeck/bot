@@ -15,8 +15,12 @@ def test_menu_command_and_pages():
     assert 'name="settings-secrets"' in SRC
     values = [p[0] for p in _SECRETS_PAGES]
     for page in ("guia", "instalaciones", "comparar", "foto", "salud",
-                 "cuota", "historial", "watchlist", "resumen", "guias"):
+                 "cuota", "historial", "watchlist", "resumen"):
         assert page in values
+    assert "guias" not in values
+    assert "Guías vivas" not in SRC
+    assert "guias_draft" not in SRC
+    assert "_guide_draft_embed" not in SRC
     assert len(_SECRETS_PAGES) <= 25  # límite de opciones del desplegable
     assert "svs-faceoff" not in SRC
     assert 'name="mejoras"' not in SRC

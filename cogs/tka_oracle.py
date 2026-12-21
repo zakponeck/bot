@@ -3463,7 +3463,6 @@ _SECRETS_PAGES = (
     ("historial", "📈 Historial de poder", "Snapshots y cambio semanal"),
     ("watchlist", "👀 Watchlist", "Jugadores y escudo vigilados"),
     ("resumen", "🗓️ Resumen semanal", "Lo de la semana en una tarjeta"),
-    ("guias", "📚 Guías vivas", "Borrador con datos de hoy"),
 )
 _SECRETS_GUIDE = {
     "inicio": ("📖 Guía — Settings Secrets",
@@ -3479,8 +3478,7 @@ _SECRETS_GUIDE = {
                "• **Cuota API**: saldo gratis y alerta si queda poco.\n"
                "• **Historial de poder**: guarda una foto al consultarlo y compara con la de hace ~7 días.\n"
                "• **Watchlist**: vigila nombre, estado, alianza, horno, poder y escudo.\n"
-               "• **Resumen semanal**: tarjeta con lo medible de la semana.\n"
-               "• **Guías vivas**: borrador con datos de hoy; no se publica nada sin tu vista previa."),
+               "• **Resumen semanal**: tarjeta con lo medible de la semana."),
     "watchlist": ("👀 Guía — Watchlist y escudo",
                   "Agrega por FID (más exacto) o nombre de TKA/ZUO/tka, máximo 12. "
                   "Revisión cada 30 minutos solo si activas los avisos en un canal.\n\n"
@@ -3733,7 +3731,6 @@ class SettingsSecretsView(discord.ui.View):
                           ("🔔 Avisos aquí", "watch_toggle", secondary), back],
             "resumen": [("🗓️ Generar ahora", "resumen_now", primary),
                         ("🔔 Semanal aquí", "resumen_toggle", secondary), back],
-            "guias": [("📚 Borrador de hoy", "guias_draft", primary), back],
         }.get(page, [back])
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -5321,16 +5318,11 @@ class TkaOracle(commands.Cog):
             embed.description = "Tarjeta con lo medible: miembros, poder local, cambios de nombre, salud del estado, instalaciones vulnerables y cuota."
             _field(embed, "Automático semanal", "✅ activado" if cfg("weekly_alerts") else "⏸️ apagado")
             return embed
-        if page == "guias":
-            return _card("📚 Guías vivas",
-                         "Genera un **borrador** con datos de hoy (instalaciones, SvS, "
-                         "salud del estado). No se publica nada: tú revisas la vista "
-                         "previa y decides dónde va, como siempre.")
         embed = _card("🔐 Settings Secrets — TKA BOT")
         embed.description = ("Menú de funciones extra gratuitas, estilo Settings de WOSLand "
                              "para no llenar Discord de comandos. Elige una sección abajo.\n\n"
                              "🏰 Instalaciones · ⚖️ Comparar · 📸 Foto alianza · ❤️ Salud · "
-                             "📊 Cuota · 📈 Historial · 👀 Watchlist · 🗓️ Resumen · 📚 Guías")
+                             "📊 Cuota · 📈 Historial · 👀 Watchlist · 🗓️ Resumen")
         _field(embed, "Avisos instalaciones", "✅" if cfg("fac_alerts") else "⏸️")
         _field(embed, "Avisos watchlist", "✅" if cfg("watch_alerts") else "⏸️")
         _field(embed, "Alerta cuota", "✅" if cfg("api_alerts") else "⏸️")
@@ -5452,8 +5444,6 @@ class TkaOracle(commands.Cog):
             await self._secrets_reply(interaction, embed, "watchlist")
         elif action == "resumen_now":
             await self._secrets_reply(interaction, await self._weekly_embed(), "resumen")
-        elif action == "guias_draft":
-            await self._secrets_reply(interaction, await self._guide_draft_embed(), "guias")
 
     async def _secrets_compare(self, interaction, values):
         await interaction.response.defer()
@@ -5672,25 +5662,6 @@ class TkaOracle(commands.Cog):
         embed.add_field(name="ℹ️", value="Solo lo medible gratis; puntos de eventos "
                         "SvS/Officer/King/Armament/Brothers no están en la API gratuita.",
                         inline=False)
-        return embed
-
-    async def _guide_draft_embed(self):
-        embed = _card("📚 Borrador de guía viva — NO publicado")
-        embed.description = "Vista previa con datos de hoy. Nada se publica hasta que tú lo apruebes."
-        status, data = await self._get(f"/states/{DEFAULT_KID}/facilities",
-                                       {"vulnerable": "true"})
-        if status == 200 and isinstance(data, dict):
-            facs = [f for f in (data.get("facilities") or []) if isinstance(f, dict)][:8]
-            embed.add_field(name="🏰 Vulnerables ahora", value="\n".join(
-                _facility_line(f) for f in facs) or "Ninguna.", inline=False)
-        status, data = await self._get(f"/states/{DEFAULT_KID}/svs/history")
-        if status == 200 and isinstance(data, dict):
-            _field(embed, "⚔️ SvS historial",
-                   f"Prep {data.get('prep_won', '—')}–{data.get('prep_lost', '—')} · "
-                   f"Castillo tomados {data.get('castle_won', '—')}")
-        status, data = await self._get(f"/states/{DEFAULT_KID}")
-        if status == 200 and isinstance(data, dict):
-            _state_health_fields(embed, data.get("state", data))
         return embed
 
     async def _alert_channel(self):
