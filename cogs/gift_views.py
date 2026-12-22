@@ -88,42 +88,95 @@ async def create_gift_code(cog, interaction: discord.Interaction):
 
 
 async def list_gift_codes(cog, interaction: discord.Interaction):
+    """Active codes first, then recent invalid/expired history.
+
+    Counts are distinct FIDs. RECEIVED/SAME TYPE EXCHANGE are already-used;
+    every other recorded status is a failed attempt with its API reason kept
+    in Redemption History. Codes with no attempts still appear in history.
+    """
     cog.cursor.execute("""
         SELECT
             gc.giftcode,
             gc.date,
-            COUNT(DISTINCT ugc.fid) as used_count
+            gc.validation_status,
+            COUNT(DISTINCT CASE WHEN ugc.status IN ('SUCCESS', 'SAME TYPE EXCHANGE')
+                                THEN ugc.fid END) AS success_count,
+            COUNT(DISTINCT CASE WHEN ugc.status = 'RECEIVED'
+                                THEN ugc.fid END) AS already_count,
+            COUNT(DISTINCT CASE WHEN ugc.status IS NOT NULL
+                                  AND ugc.status NOT IN
+                                      ('SUCCESS', 'RECEIVED', 'SAME TYPE EXCHANGE')
+                                THEN ugc.fid END) AS failed_count
         FROM gift_codes gc
         LEFT JOIN user_giftcodes ugc ON gc.giftcode = ugc.giftcode
-            AND ugc.status IN ('SUCCESS', 'RECEIVED', 'SAME TYPE EXCHANGE')
-        WHERE gc.validation_status = 'validated'
-        GROUP BY gc.giftcode
-        ORDER BY gc.date DESC
+        GROUP BY gc.giftcode, gc.date, gc.validation_status
+        ORDER BY CASE gc.validation_status
+                     WHEN 'validated' THEN 0
+                     WHEN 'pending' THEN 1
+                     ELSE 2
+                 END,
+                 gc.date DESC
+        LIMIT 25
     """)
-
     codes = cog.cursor.fetchall()
 
     if not codes:
         await interaction.response.send_message(
-            "No active gift codes found in the database.",
+            "No gift codes found in the database.",
             ephemeral=True
         )
         return
 
     embed = discord.Embed(
-        title=f"{theme.giftIcon} Active Gift Codes",
-        description="Currently active and valid gift codes.",
+        title=f"{theme.giftIcon} Gift Codes",
+        description=(
+            "Active validated codes first, then recent pending/invalid history. "
+            "Pick a code below for who redeemed, already had it, failed and why, "
+            "or has not attempted it yet."
+        ),
         color=theme.emColor1
     )
 
-    for code, date, used_count in codes:
+    for code, date, validation_status, success_count, already_count, failed_count in codes:
+        if validation_status == 'validated':
+            section = "Active"
+        elif validation_status == 'pending':
+            section = "Pending"
+        else:
+            section = "History"
+        used_count = success_count + already_count
+        attempts_note = (
+            "\nNo redemption attempts recorded."
+            if success_count + already_count + failed_count == 0 else ""
+        )
         embed.add_field(
-            name=f"Code: {code}",
-            value=f"Created: {date}\nUsed by: {used_count} users",
+            name=f"{section}: {code}",
+            value=(
+                f"Status: {validation_status or 'unknown'}\n"
+                f"Created: {date}\n"
+                f"Used by: {used_count} users "
+                f"(redeemed {success_count}, already {already_count}, failed {failed_count})"
+                f"{attempts_note}"
+            ),
             inline=False
         )
 
-    await interaction.response.send_message(embed=embed, ephemeral=True)
+    # Per-account detail is admin-only; the aggregate list stays as before.
+    is_admin, _ = PermissionManager.is_admin(interaction.user.id)
+    if not is_admin:
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+        return
+
+    # The detail view is ephemeral/paginated and reuses Redemption History.
+    from .gift_redemption_results import RedeemHistoryView
+    alliances, is_global = PermissionManager.get_admin_alliances(
+        interaction.user.id, interaction.guild_id or 0
+    )
+    allowed_ids = None if is_global else {str(aid) for aid, _ in alliances}
+    detail_codes = [(code, date, status) for code, date, status, *_ in codes]
+    view = RedeemHistoryView(cog, interaction.user.id, detail_codes, alliances, allowed_ids)
+    await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+    view.message = await interaction.original_response()
 
 
 async def delete_gift_code(cog, interaction: discord.Interaction):

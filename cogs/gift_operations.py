@@ -374,7 +374,7 @@ class GiftOperations(commands.Cog):
                 f"{theme.giftIcon} **Add Gift Code**\n"
                 f"└ Manually input a new gift code\n\n"
                 f"{theme.listIcon} **List Gift Codes**\n"
-                f"└ View all active, valid codes\n\n"
+                f"└ View active codes and recent invalid/expired history with counts\n\n"
                 f"{theme.targetIcon} **Redeem Gift Code**\n"
                 f"└ Redeem gift code(s) for one or more alliances\n\n"
                 f"{theme.archiveIcon} **Redemption History**\n"

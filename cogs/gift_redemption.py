@@ -130,6 +130,8 @@ async def handle_member_redeem_process(cog, process):
             cog.logger.exception(f"GiftOps: catch-up redemption failed for FID {fid}/{giftcode}: {e}")
             status = "ERROR"
         results[status] = results.get(status, 0) + 1
+        # Result recording only: keep failures visible in Redemption History.
+        batch_insert_user_giftcodes(cog, [(fid, giftcode, status)])
         # Persist progress so the Member States screens can show a live line.
         if process_queue:
             process_queue.update_details(process['id'], {**details, 'done': done})
@@ -1537,6 +1539,36 @@ async def post_redemption_summary(cog, channel, alliance_id, alliance_name, gift
         await _post(embed)
 
 
+def ensure_gift_history_schema(cog):
+    """Safe, additive migration for per-account redemption history.
+
+    Creates user_giftcodes only if absent and adds last_attempt_at/index when
+    missing. It never deletes or rewrites existing rows and does not touch the
+    member registry, code source, validation, queueing, or auto-redemption.
+    """
+    cog.cursor.execute("""
+        CREATE TABLE IF NOT EXISTS user_giftcodes (
+            fid INTEGER,
+            giftcode TEXT,
+            status TEXT,
+            last_attempt_at TEXT,
+            PRIMARY KEY (fid, giftcode)
+        )
+    """)
+    columns = {row[1] for row in cog.cursor.execute("PRAGMA table_info(user_giftcodes)")}
+    if "last_attempt_at" not in columns:
+        cog.cursor.execute("ALTER TABLE user_giftcodes ADD COLUMN last_attempt_at TEXT")
+    try:
+        cog.cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_user_giftcodes_fid_code
+            ON user_giftcodes(fid, giftcode)
+        """)
+    except sqlite3.Error:
+        # A legacy table with duplicates still works through its existing PK;
+        # do not delete history just to create an index.
+        pass
+
+
 def batch_insert_user_giftcodes(cog, user_giftcode_data):
     """Batch upsert per-account redemption results (success and failure).
 
@@ -1550,6 +1582,7 @@ def batch_insert_user_giftcodes(cog, user_giftcode_data):
     ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     rows = [(fid, giftcode, status, ts) for (fid, giftcode, status) in user_giftcode_data]
     try:
+        ensure_gift_history_schema(cog)
         cog.cursor.executemany("""
             INSERT INTO user_giftcodes (fid, giftcode, status, last_attempt_at)
             VALUES (?, ?, ?, ?)
@@ -1876,17 +1909,26 @@ def _error_line(status, count):
 
 
 def error_breakdown(failed_by_status, room):
-    """The final embed's failure lines, naming the members of a short group while the text fits in `room`."""
-    groups = [(_error_line(status, len(members)), members) for status, members in
+    """Failure groups with API reason and as many failed names as fit."""
+    groups = [(status, _error_line(status, len(members)), members) for status, members in
               sorted(failed_by_status.items(), key=lambda item: len(item[1]), reverse=True)]
-    room -= sum(len(line) + 1 for line, _ in groups)
+    room -= sum(len(line) + len(status) + 4 for status, line, _ in groups)
     text = ""
-    for line, members in groups:
-        text += line + "\n"
-        names = "".join(f"{_LRM}• {_iso(discord.utils.escape_markdown(nick))} (`{fid}`)\n" for nick, fid in members)
-        if len(members) <= BREAKDOWN_NAMES_MAX and len(names) <= room:
-            text += names
-            room -= len(names)
+    for status, line, members in groups:
+        text += f"{line} (`{status}`)\n"
+        shown = 0
+        for nick, fid in members:
+            name = f"{_LRM}• {_iso(discord.utils.escape_markdown(nick))} (`{fid}`)\n"
+            reserve = 55 if shown + 1 < len(members) else 0
+            if len(name) > max(0, room - reserve):
+                break
+            text += name
+            room -= len(name)
+            shown += 1
+        if shown < len(members) and room >= 45:
+            overflow = f"{_LRM}…and {len(members) - shown} more - see Redemption History\n"
+            text += overflow
+            room -= len(overflow)
     return text
 
 
@@ -2769,6 +2811,7 @@ async def use_giftcode_for_alliance(cog, alliance_id, giftcode, process=None):
                 f"{theme.infoIcon} **Already Redeemed:** `{received_count}`\n"
                 f"{theme.refreshIcon} **Retrying:** `{len(retry_queue)}`\n"
                 f"{theme.deniedIcon} **Failed:** `{failed_count}`\n"
+                f"{theme.hourglassIcon} **Not attempted:** `{max(0, total_members - processed_count - len(retry_queue))}`\n"
                 f"{theme.hourglassIcon} **Processed:** `{processed_count}/{total_members}`\n"
                 f"{theme.lowerDivider}\n"
             )
@@ -2876,8 +2919,16 @@ async def use_giftcode_for_alliance(cog, alliance_id, giftcode, process=None):
                     f"{theme.allianceIcon} **Alliance:** `{alliance_name}`\n"
                     f"{theme.deniedIcon} **Reason:** {status_reason_runtime}\n"
                     f"{theme.editListIcon} **Action:** Code marked as invalid in database. Remaining members for this alliance will not be processed.\n"
-                    f"{theme.chartIcon} **Processed before halt:** {processed_count}/{total_members}\n"
-                    f"{theme.timeIcon} **Time:** <t:{int(datetime.now().timestamp())}:R>\n"
+                    f"{theme.verifiedIcon} **Success:** `{success_count}`  "
+                    f"{theme.infoIcon} **Already Redeemed:** `{received_count}`  "
+                    f"{theme.deniedIcon} **Failed:** `{failed_count + 1}`  "
+                    f"{theme.hourglassIcon} **Not attempted:** `{max(0, total_members - processed_count - 1)}`\n"
+                    f"{theme.chartIcon} **Processed before halt:** {processed_count + 1}/{total_members}\n"
+                    + ("\n**Error Breakdown:**\n" + error_breakdown(
+                        {**failed_by_status,
+                         response_status: failed_by_status.get(response_status, []) + [(nickname, fid)]},
+                        2500))
+                    + f"{theme.timeIcon} **Time:** <t:{int(datetime.now().timestamp())}:R>\n"
                     f"{theme.lowerDivider}\n"
                 )
                 embed.clear_fields()
@@ -2892,10 +2943,20 @@ async def use_giftcode_for_alliance(cog, alliance_id, giftcode, process=None):
                     processed_count +=1
                     failed_count +=1
                     failed_users_dict[fid] = (nickname, f"Led to code invalidation ({response_status})", current_cycle_count + 1)
+                    failed_by_status.setdefault(response_status, []).append((nickname, fid))
+                    # Record only the account that actually reached the API.
+                    # Remaining members stay NOT_ATTEMPTED in history.
+                    batch_results.append((fid, giftcode, response_status))
                 continue
 
             if response_status == "SIGN_ERROR":
                 cog.logger.error(f"GiftOps: Sign error detected (likely wrong encrypt key). Stopping redemption for alliance {alliance_id}.")
+                if fid not in failed_users_dict:
+                    processed_count += 1
+                    failed_count += 1
+                    failed_users_dict[fid] = (nickname, "Signature/configuration error (SIGN_ERROR)", current_cycle_count + 1)
+                    failed_by_status.setdefault(response_status, []).append((nickname, fid))
+                    batch_results.append((fid, giftcode, response_status))
 
                 embed.title = f"{theme.settingsIcon} Sign Error: {giftcode}"
                 embed.color = discord.Color.red()
@@ -2906,8 +2967,13 @@ async def use_giftcode_for_alliance(cog, alliance_id, giftcode, process=None):
                     f"{theme.allianceIcon} **Alliance:** `{alliance_name}`\n"
                     f"{theme.settingsIcon} **Reason:** Sign Error (check bot config/encrypt key)\n"
                     f"{theme.editListIcon} **Action:** Redemption stopped. Check bot configuration.\n"
+                    f"{theme.verifiedIcon} **Success:** `{success_count}`  "
+                    f"{theme.infoIcon} **Already Redeemed:** `{received_count}`  "
+                    f"{theme.deniedIcon} **Failed:** `{failed_count}`  "
+                    f"{theme.hourglassIcon} **Not attempted:** `{max(0, total_members - processed_count)}`\n"
                     f"{theme.chartIcon} **Processed before halt:** {processed_count}/{total_members}\n"
-                    f"{theme.timeIcon} **Time:** <t:{int(datetime.now().timestamp())}:R>\n"
+                    + ("\n**Error Breakdown:**\n" + error_breakdown(failed_by_status, 2500) if failed_by_status else "")
+                    + f"{theme.timeIcon} **Time:** <t:{int(datetime.now().timestamp())}:R>\n"
                     f"{theme.lowerDivider}\n"
                 )
                 embed.clear_fields()
@@ -2998,6 +3064,9 @@ async def use_giftcode_for_alliance(cog, alliance_id, giftcode, process=None):
                     batch_results.append((fid, giftcode, response_status))
 
             if queue_for_retry:
+                # Keep the latest failed attempt visible even if the run is
+                # preempted/stopped before the retry; a later success upgrades it.
+                batch_results.append((fid, giftcode, response_status))
                 retry_after_ts = time.time() + retry_delay
                 # Every retry advances the cycle counter so rate-limited members still hit MAX_RETRY_CYCLES.
                 retry_queue.append((fid, nickname, current_cycle_count + 1, retry_after_ts))

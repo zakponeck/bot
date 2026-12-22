@@ -22,23 +22,40 @@ from .bear_track import _isolate_rtl, _ltr_line
 
 SUCCESS_STATUSES = {"SUCCESS", "SAME TYPE EXCHANGE"}
 ALREADY_STATUSES = {"RECEIVED"}
-# The code itself is bad/expired — not a per-account outcome. Shown as a banner.
+# The code itself is bad/expired. It is still a recorded failed attempt for the
+# account that reached the API, so it belongs in Failed (with its API reason).
 CODE_LEVEL_STATUSES = {"CDK_NOT_FOUND", "USAGE_LIMIT", "TIME_ERROR"}
 
 STATUS_LABELS = {
-    "SUCCESS": "Redeemed",
-    "SAME TYPE EXCHANGE": "Redeemed",
-    "RECEIVED": "Already redeemed",
-    "CONNECTION_ERROR": "Connection error",
-    "CAPTCHA_INVALID": "Captcha failed",
-    "ERROR": "Error",
+    "SUCCESS": "Redeemed (SUCCESS)",
+    "SAME TYPE EXCHANGE": "Redeemed (SAME TYPE EXCHANGE)",
+    "RECEIVED": "Already redeemed (RECEIVED)",
+    "TOO_POOR_SPEND_MORE": "VIP/spend requirement not met (TOO_POOR_SPEND_MORE)",
+    "TOO_SMALL_SPEND_MORE": "Furnace level too low (TOO_SMALL_SPEND_MORE)",
+    "TIME_ERROR": "Code expired (TIME_ERROR)",
+    "CDK_NOT_FOUND": "Code not found (CDK_NOT_FOUND)",
+    "USAGE_LIMIT": "Usage limit reached (USAGE_LIMIT)",
+    "ROLE_NOT_EXIST": "Account no longer exists (ROLE_NOT_EXIST)",
+    "STATE_MISMATCH": "Wrong state on file (STATE_MISMATCH)",
+    "NO_STATE": "No state on file (NO_STATE)",
+    "CONNECTION_ERROR": "Connection error (CONNECTION_ERROR)",
+    "TIMEOUT_RETRY": "API timeout/rate limit (TIMEOUT_RETRY)",
+    "CAPTCHA_INVALID": "Captcha failed (CAPTCHA_INVALID)",
+    "CAPTCHA_TOO_FREQUENT": "Captcha cooldown (CAPTCHA_TOO_FREQUENT)",
+    "LOGIN_EXPIRED_MID_PROCESS": "Login expired (LOGIN_EXPIRED_MID_PROCESS)",
+    "SIGN_ERROR": "Signature/configuration error (SIGN_ERROR)",
+    "UNKNOWN_API_RESPONSE": "Unknown API response (UNKNOWN_API_RESPONSE)",
+    "DB_UNAVAILABLE": "Bot database unavailable (DB_UNAVAILABLE)",
+    "ERROR": "Error (ERROR)",
+    "NOT_ATTEMPTED": "Not attempted yet",
 }
 
-BUCKET_ORDER = ("success", "already", "failed")
+BUCKET_ORDER = ("success", "already", "failed", "missing")
 BUCKET_META = {
     "success": ("Redeemed", "verifiedIcon"),
-    "already": ("Already Redeemed", "giftIcon"),
+    "already": ("Already", "giftIcon"),
     "failed": ("Failed", "deniedIcon"),
+    "missing": ("Missing", "hourglassIcon"),
 }
 
 
@@ -47,43 +64,53 @@ def _bucket(status: str) -> str:
         return "success"
     if status in ALREADY_STATUSES:
         return "already"
-    if status in CODE_LEVEL_STATUSES:
-        return "code"
+    if status == "NOT_ATTEMPTED":
+        return "missing"
     return "failed"
 
 
-def _load_results(giftcode: str, cursor_rows):
-    """Merge redemption rows (giftcode.sqlite) with nicknames/alliance."""
-    fids = [r[0] for r in cursor_rows]
+def _load_results(giftcode: str, cursor_rows, allowed_ids=None, users_rows=None):
+    """Merge redemption rows with the current registry.
+
+    Registry members without a user_giftcodes row are included as
+    NOT_ATTEMPTED. This keeps old invalid codes (for example VIP1219 and
+    WINTER1219) visible in detail even when no attempt was ever recorded.
+    Historical rows for FIDs no longer in the registry are preserved too.
+    """
+    attempted = {r[0]: (r[1], r[2] if len(r) > 2 else None) for r in cursor_rows}
     users = {}
-    if fids:
-        with sqlite3.connect('db/users.sqlite', timeout=30.0) as uconn:
-            ucur = uconn.cursor()
-            for i in range(0, len(fids), 500):
-                chunk = fids[i:i + 500]
-                placeholders = ",".join("?" * len(chunk))
-                ucur.execute(
-                    f"SELECT fid, nickname, alliance FROM users WHERE fid IN ({placeholders})",
-                    chunk,
-                )
-                for fid, nickname, alliance in ucur.fetchall():
-                    users[fid] = (nickname, alliance)
+    if users_rows is None:
+        try:
+            with sqlite3.connect('db/users.sqlite', timeout=30.0) as uconn:
+                users_rows = uconn.execute(
+                    "SELECT fid, nickname, alliance FROM users").fetchall()
+        except sqlite3.Error:
+            users_rows = []
+    for fid, nickname, alliance in users_rows:
+        alliance = str(alliance) if alliance is not None else None
+        if allowed_ids is None or alliance in allowed_ids or fid in attempted:
+            users[fid] = (nickname, alliance)
 
     rows = []
-    for fid, status, ts in cursor_rows:
+    for fid in sorted(set(users) | set(attempted), key=lambda value: str(value)):
         nickname, alliance = users.get(fid, (None, None))
+        if allowed_ids is not None and alliance not in allowed_ids:
+            continue
+        status, ts = attempted.get(fid, ("NOT_ATTEMPTED", None))
         rows.append({
             "fid": fid,
             "nickname": nickname or str(fid),
-            "alliance": str(alliance) if alliance is not None else None,
+            "alliance": alliance,
             "status": status,
             "bucket": _bucket(status),
             "ts": ts,
         })
+    order = {bucket: index for index, bucket in enumerate(BUCKET_ORDER)}
+    rows.sort(key=lambda r: (order[r["bucket"]], r["status"], r["nickname"].casefold(), str(r["fid"])))
     return rows
 
 
-async def show_redeem_results(cog, interaction: discord.Interaction):
+async def show_redeem_results(cog, interaction: discord.Interaction, selected_code=None):
     """Entry point from the main Gift Code menu."""
     is_admin, _ = PermissionManager.is_admin(interaction.user.id)
     if not is_admin:
@@ -94,7 +121,13 @@ async def show_redeem_results(cog, interaction: discord.Interaction):
             await interaction.response.send_message(msg, ephemeral=True)
         return
 
-    cog.cursor.execute("SELECT giftcode, date FROM gift_codes ORDER BY date DESC LIMIT 25")
+    cog.cursor.execute("""
+        SELECT giftcode, date, validation_status
+        FROM gift_codes
+        ORDER BY CASE validation_status WHEN 'validated' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                 date DESC
+        LIMIT 25
+    """)
     codes = cog.cursor.fetchall()
     alliances, is_global = PermissionManager.get_admin_alliances(
         interaction.user.id, interaction.guild_id or 0
@@ -102,6 +135,8 @@ async def show_redeem_results(cog, interaction: discord.Interaction):
     allowed_ids = None if is_global else {str(aid) for aid, _ in alliances}
 
     view = RedeemHistoryView(cog, interaction.user.id, codes, alliances, allowed_ids)
+    if selected_code and any(code == selected_code for code, *_ in codes):
+        await view.load_code(selected_code)
     await safe_edit_message(interaction, embed=view.build_embed(), view=view, content=None)
     view.message = await interaction.original_response()
 
@@ -137,10 +172,16 @@ class RedeemHistoryView(discord.ui.View):
         return [r for r in self.all_rows if r["alliance"] == self.alliance_filter]
 
     def _counts(self, rows):
-        counts = {"success": 0, "already": 0, "failed": 0, "code": 0}
+        counts = {bucket: 0 for bucket in BUCKET_ORDER}
         for r in rows:
             counts[r["bucket"]] = counts.get(r["bucket"], 0) + 1
         return counts
+
+    def _code_meta(self):
+        for row in self.codes:
+            if row[0] == self.selected_code:
+                return row[1], row[2] if len(row) > 2 else None
+        return None, None
 
     def _visible_rows(self, rows):
         return [r for r in rows if r["bucket"] in self.active_buckets]
@@ -164,7 +205,7 @@ class RedeemHistoryView(discord.ui.View):
                 title=f"{theme.archiveIcon} Redemption History",
                 description=(
                     "Pick a gift code above to see which accounts redeemed it, "
-                    "already had it, or failed."
+                    "already had it, failed (and why), or have not attempted it yet."
                 ),
                 color=theme.emColor1,
             )
@@ -177,18 +218,32 @@ class RedeemHistoryView(discord.ui.View):
         self.page = max(0, min(self.page, total_pages - 1))
         page_rows = visible[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]
 
+        date, validation_status = self._code_meta()
         header = (
-            f"{theme.verifiedIcon} Redeemed: `{counts['success']}`  "
+            f"Status: **{validation_status or 'unknown'}**"
+            + (f"  ·  Added: **{date}**" if date else "")
+            + f"\n{theme.verifiedIcon} Redeemed: `{counts['success']}`  "
             f"{theme.giftIcon} Already: `{counts['already']}`  "
-            f"{theme.deniedIcon} Failed: `{counts['failed']}`"
+            f"{theme.deniedIcon} Failed: `{counts['failed']}`  "
+            f"{theme.hourglassIcon} Not attempted: `{counts['missing']}`"
         )
 
         lines = []
-        if counts["code"]:
+        attempted = counts["success"] + counts["already"] + counts["failed"]
+        if attempted == 0:
             lines.append(
-                f"{theme.warnIcon} This code looks invalid or expired for "
-                f"`{counts['code']}` account(s) (bad/expired code)."
+                f"{theme.infoIcon} No redemption attempts are recorded for this code. "
+                "Current registry members are shown as not attempted."
             )
+            lines.append("")
+        failed_reasons = {}
+        for row in arows:
+            if row["bucket"] == "failed":
+                failed_reasons[row["status"]] = failed_reasons.get(row["status"], 0) + 1
+        if failed_reasons:
+            lines.append("**Failed by reason:**")
+            for status, count in sorted(failed_reasons.items(), key=lambda item: (-item[1], item[0])):
+                lines.append(f"• {STATUS_LABELS.get(status, status)}: `{count}`")
             lines.append("")
 
         if not page_rows:
@@ -219,15 +274,17 @@ class RedeemHistoryView(discord.ui.View):
 
         # Row 0: gift code picker (always active).
         if self.codes:
-            options = [
-                discord.SelectOption(
+            options = []
+            for row in self.codes:
+                code, date = row[0], row[1]
+                status = row[2] if len(row) > 2 else None
+                description = " · ".join(str(part) for part in (status, date) if part) or None
+                options.append(discord.SelectOption(
                     label=code[:100],
-                    description=(f"Added {date}" if date else None),
+                    description=description[:100] if description else None,
                     value=code,
                     default=code == self.selected_code,
-                )
-                for code, date in self.codes
-            ]
+                ))
             code_select = discord.ui.Select(
                 placeholder="Pick a gift code", options=options, row=0,
             )
@@ -283,24 +340,26 @@ class RedeemHistoryView(discord.ui.View):
         self._build_components()
         await safe_edit_message(interaction, embed=self.build_embed(), view=self, content=None)
 
-    # --- callbacks ------------------------------------------------------
-    async def _on_code(self, interaction: discord.Interaction):
-        self.selected_code = interaction.data["values"][0]
-        await interaction.response.defer()
+    async def load_code(self, code):
+        self.selected_code = code
+        columns = {row[1] for row in self.cog.cursor.execute("PRAGMA table_info(user_giftcodes)")}
+        ts_column = "last_attempt_at" if "last_attempt_at" in columns else "NULL"
         self.cog.cursor.execute(
-            "SELECT fid, status, last_attempt_at FROM user_giftcodes WHERE giftcode = ?",
+            f"SELECT fid, status, {ts_column} FROM user_giftcodes WHERE giftcode = ?",
             (self.selected_code,),
         )
         cursor_rows = self.cog.cursor.fetchall()
-        rows = await asyncio.to_thread(_load_results, self.selected_code, cursor_rows)
-        if self.allowed_ids is None:
-            self.all_rows = rows
-        else:
-            self.all_rows = [r for r in rows if r["alliance"] in self.allowed_ids]
+        self.all_rows = await asyncio.to_thread(
+            _load_results, self.selected_code, cursor_rows, self.allowed_ids)
         self.alliance_filter = None
         self.active_buckets = set(BUCKET_ORDER)
         self.page = 0
         self._build_components()
+
+    # --- callbacks ------------------------------------------------------
+    async def _on_code(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        await self.load_code(interaction.data["values"][0])
         await safe_edit_message(interaction, embed=self.build_embed(), view=self, content=None)
 
     async def _on_alliance(self, interaction: discord.Interaction):

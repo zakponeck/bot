@@ -131,6 +131,12 @@ def test_terminal_failure_is_persisted_for_history(monkeypatch):
     assert stored == "TOO_SMALL_SPEND_MORE", "failures must reach Redeem History"
 
 
+def test_code_level_failure_is_persisted_for_history(monkeypatch):
+    claims, stored = _drive(monkeypatch, "TIME_ERROR", members=2)
+    assert claims == 1, "the run halts; remaining members stay not attempted"
+    assert stored == "TIME_ERROR"
+
+
 def test_cached_failure_is_retried_and_upgraded(monkeypatch):
     claims, stored = _drive(
         monkeypatch, "SUCCESS", preseed=[(1, "CODE", "CAPTCHA_INVALID")]
@@ -147,7 +153,7 @@ def test_cached_success_is_not_retried(monkeypatch):
     assert stored == "RECEIVED"
 
 
-def test_used_count_excludes_persisted_failures():
+def test_used_count_excludes_persisted_failures(monkeypatch):
     """Failures now live in user_giftcodes for Redeem History - the Used by
     counts must only count actual redemptions."""
     import cogs.gift_views as gv
@@ -166,12 +172,15 @@ def test_used_count_excludes_persisted_failures():
     async def send_message(*a, **k):
         sent.append(k.get("embed") or (a[0] if a else None))
 
-    inter = types.SimpleNamespace(response=types.SimpleNamespace(send_message=send_message))
+    monkeypatch.setattr(gv.PermissionManager, "is_admin", staticmethod(lambda user_id: (False, False)))
+    inter = types.SimpleNamespace(
+        user=types.SimpleNamespace(id=123), guild_id=456,
+        response=types.SimpleNamespace(send_message=send_message))
     asyncio.run(gv.list_gift_codes(cog, inter))
 
     embed = sent[0]
-    assert "Used by: 2 users" in embed.fields[0].value, \
-        f"failures must not inflate the count: {embed.fields[0].value}"
+    assert "Used by: 2 users (redeemed 1, already 1, failed 2)" in embed.fields[0].value, \
+        f"failures must not inflate the used count: {embed.fields[0].value}"
 
 
 def test_rejected_states_go_to_the_api_after_the_loop_and_before_removals(monkeypatch):
@@ -264,15 +273,15 @@ def _failed(count, first=1):
 def test_breakdown_names_the_members_of_a_short_group():
     text = gr.error_breakdown({"STATE_MISMATCH": [("Snow_Fox_", 111)], "TOO_SMALL_SPEND_MORE": _failed(2)}, 4000)
     lines = text.splitlines()
-    assert lines[3].endswith("**1** members are hiding out in the wrong state.")
+    assert "**1** members are hiding out in the wrong state. (`STATE_MISMATCH`)" in lines[3]
     assert "Snow\\_Fox\\_" in lines[4] and "(`111`)" in lines[4]
     assert "Player1" in lines[1] and "Player2" in lines[2]
 
 
-def test_breakdown_shows_only_the_count_for_a_long_group():
+def test_breakdown_names_members_of_a_long_group_when_they_fit():
     text = gr.error_breakdown({"STATE_MISMATCH": _failed(1, 500),
                                "TOO_SMALL_SPEND_MORE": _failed(gr.BREAKDOWN_NAMES_MAX + 1)}, 4000)
-    assert f"**{gr.BREAKDOWN_NAMES_MAX + 1}**" in text and "Player1\u2069" not in text
+    assert f"**{gr.BREAKDOWN_NAMES_MAX + 1}**" in text and "Player1\u2069" in text
     assert "Player500" in text
 
 
