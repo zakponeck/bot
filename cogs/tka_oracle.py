@@ -793,6 +793,11 @@ def _power(value) -> str:
         n = int(value)
     except (TypeError, ValueError):
         return "—"
+    if n <= 0:
+        # Un 0 de la API en un top no es un dato real (p. ej. TheCat
+        # salió #1 con poder "0" el 22 dic 2026): se muestra como
+        # sin datos, nunca como poder cero.
+        return "—"
     if n >= 1_000_000_000:
         return f"{n / 1_000_000_000:.2f}B"
     if n >= 1_000_000:
@@ -1012,7 +1017,47 @@ def _rows_from(data) -> list:
 
 _RANK_NAME_KEYS = ("nick_name", "nickname", "name", "player_name",
                    "alliance_name", "tag", "abbr")
-_RANK_POWER_KEYS = ("score", "power", "total_power", "value", "points")
+_RANK_POWER_KEYS = ("score", "power", "total_power", "personal_power",
+                    "chief_power", "value", "points")
+
+
+def _positive_number(value):
+    """Número positivo o None. Acepta dicts {"value": N} de stats."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, bool):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _rank_power_value(*mappings):
+    """Mayor poder positivo entre todas las claves plausibles.
+
+    Whiteout Stats a veces manda `score: 0` en la fila de un top pero
+    el poder real en otro campo (`power`/`total_power`, o dentro del
+    dict anidado player/alliance). Tomar la primera clave presente
+    pintaba "1. TheCat — 0" (22 dic 2026). Aquí un 0 nunca gana: si
+    ningún campo trae un número positivo, devuelve None (sin datos).
+    """
+    best = None
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            continue
+        for key in _RANK_POWER_KEYS:
+            n = _positive_number(mapping.get(key))
+            if n is not None and (best is None or n > best):
+                best = n
+        stats = mapping.get("stats")
+        if isinstance(stats, dict):
+            for key in ("personal_power", "total_power", "power"):
+                n = _positive_number(stats.get(key))
+                if n is not None and (best is None or n > best):
+                    best = n
+    return best
 
 # Slugs de tablero de https://api.whiteoutstats.com/ (State): un dict
 # con type/key igual a uno de estos y sin identificadores de entrada
@@ -1066,8 +1111,8 @@ def _rank_row(row):
     inventa un nombre ni un poder."""
     if isinstance(row, (list, tuple)):
         name = next((v for v in row if isinstance(v, str) and v.strip()), None)
-        power = next((v for v in row
-                      if isinstance(v, (int, float)) and not isinstance(v, bool)), None)
+        numeros = [n for n in (_positive_number(v) for v in row) if n]
+        power = max(numeros) if numeros else None
         return (name.strip(), power) if name else None
     if not isinstance(row, dict):
         return None
@@ -1094,15 +1139,7 @@ def _rank_row(row):
             and isinstance(full, str) and full.strip()
             and abbr.strip() != full.strip()):
         name = f"[{abbr.strip()}] {full.strip()}"
-    power = None
-    for mapping in (inner, row):
-        for key in _RANK_POWER_KEYS:
-            value = mapping.get(key)
-            if value is not None and value != "":
-                power = value
-                break
-        if power is not None:
-            break
+    power = _rank_power_value(inner, row)
     if not name:
         return None
     return (name, power)
@@ -1113,11 +1150,17 @@ def _rank_lines(rows, lang: str = "es") -> list | None:
     ninguna fila tiene un nombre usable (el llamador pone "Sin datos").
     La numeración es continua: las filas sin nombre no dejan huecos."""
     lineas = []
-    for row in (rows or [])[:10]:
+    for row in (rows or []):
+        if len(lineas) >= 10:
+            break
         parsed = _rank_row(row)
         if parsed is None:
             continue
         name, power = parsed
+        if not power:
+            # Sin poder positivo no es una fila de top: no se pinta
+            # como #1 con "0"/"—" (caso TheCat, 22 dic 2026).
+            continue
         lineas.append(f"{len(lineas) + 1}. **{name}** — {_power(power)}")
     return lineas or None
 
@@ -3622,10 +3665,9 @@ def _state_health_fields(embed, s: dict, alliance_rows=None, king=None,
     scores = []
     for row in (alliance_rows or []):
         if isinstance(row, dict):
-            score = next((row.get(k) for k in _RANK_POWER_KEYS
-                          if row.get(k) is not None), None)
-            if score is not None:
-                scores.append(_int0(score))
+            score = _rank_power_value(row)
+            if score:
+                scores.append(score)
     scores.sort(reverse=True)
     denominator = _int0(s.get("alliance_power")) or power
     if scores and denominator:
@@ -3893,8 +3935,14 @@ def _member_field(member, *keys):
             sources.append(member[nest])
     for src in sources:
         for key in keys:
-            if src.get(key) is not None:
-                return src.get(key)
+            value = src.get(key)
+            if value is None or value == "":
+                continue
+            # En campos de poder un 0 no gana sobre el dato real que
+            # venga en otro campo/dict anidado (caso TheCat).
+            if key in _RANK_POWER_KEYS and not _positive_number(value):
+                continue
+            return value
     return None
 
 
@@ -4320,6 +4368,69 @@ class _FotoConfirmView(discord.ui.View):
 
     async def _back(self, interaction: discord.Interaction):
         await self.cog._secrets_show(interaction, self.mode)
+
+# --- /actualizar-bot: ruta rápida de despliegue en Oracle mini-2 ----------
+# El comando NO ejecuta shell ni acepta argumentos libres: solo deja un
+# archivo trigger en la raíz del bot. Una unidad systemd path
+# (tka-actualizar.path, instalada una vez en mini-2) detecta el archivo
+# y corre /usr/local/sbin/actualizar-tka.sh FUERA del proceso del bot,
+# así el reinicio de tka-bot no mata la actualización a mitad de camino.
+# El script baja GitHub main, respalda, verifica sintaxis, reinicia solo
+# tka-bot, revisa logs y revierte si algo falla; deja el resultado en
+# .actualizar-resultado.txt para /actualizar-bot estado.
+_BOT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_UPDATE_TRIGGER = os.path.join(_BOT_ROOT, ".actualizar-trigger")
+_UPDATE_RESULT = os.path.join(_BOT_ROOT, ".actualizar-resultado.txt")
+
+
+def _update_request_write(user_id: int) -> str:
+    """Deja el trigger de actualización (atómico). FileExistsError si
+    ya hay una actualización pedida/en curso."""
+    if os.path.exists(_UPDATE_TRIGGER):
+        raise FileExistsError(_UPDATE_TRIGGER)
+    tmp = _UPDATE_TRIGGER + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(f"requested_by={int(user_id)}\n"
+                 f"requested_at={int(time.time())}\n")
+    os.replace(tmp, _UPDATE_TRIGGER)
+    return _UPDATE_TRIGGER
+
+
+def _update_result_read() -> str | None:
+    try:
+        with open(_UPDATE_RESULT, encoding="utf-8") as fh:
+            text = fh.read().strip()
+        return text or None
+    except OSError:
+        return None
+
+
+class _ActualizarConfirmView(discord.ui.View):
+    """Confirmación de /actualizar-bot: solo el dueño del bot."""
+    def __init__(self, cog, owner_id):
+        super().__init__(timeout=confirm_timeout())
+        self.cog, self.owner_id = cog, owner_id
+        confirm = discord.ui.Button(
+            label="Sí, actualizar y reiniciar", style=discord.ButtonStyle.danger, row=0)
+        confirm.callback = self._confirm
+        self.add_item(confirm)
+        cancel = discord.ui.Button(
+            label="Cancelar", style=discord.ButtonStyle.secondary, row=0)
+        cancel.callback = self._cancel
+        self.add_item(cancel)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.owner_id
+
+    async def _confirm(self, interaction: discord.Interaction):
+        await self.cog._actualizar_confirm(interaction)
+
+    async def _cancel(self, interaction: discord.Interaction):
+        await interaction.response.edit_message(
+            embed=_card("Actualización cancelada",
+                        "No se tocó nada; el bot sigue como estaba."),
+            view=None)
+
 
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
@@ -4819,7 +4930,7 @@ class TkaOracle(commands.Cog):
                                 "power": _row.get("score"),
                                 "power_rank": _row.get("rank") or _i + 1}
                         break
-        top = sorted(roster, key=lambda m: _int0(m.get("power")), reverse=True)[:10]
+        top = sorted(roster, key=lambda m: _int0(_member_field(m, "power", "total_power", "score")), reverse=True)[:10]
         embed = _card(
             f"[{info.get('abbr', tag)}] {info.get('name', '')}  •  {_t(lang, 'state_label')} {estado}",
             lang=lang,
@@ -4831,7 +4942,7 @@ class TkaOracle(commands.Cog):
         _field(embed, _t(lang, "f_leader"), info.get("leader_name", "—"))
         if top:
             lineas = [
-                f"{i + 1}. **{m.get('nick_name', '?')}** — {_power(m.get('power'))} • {_furnace(m.get('furnace_level'))}"
+                f"{i + 1}. **{m.get('nick_name', '?')}** — {_power(_member_field(m, 'power', 'total_power', 'score'))} • {_furnace(m.get('furnace_level'))}"
                 for i, m in enumerate(top)
             ]
             embed.add_field(name=_t(lang, "f_top10"), value="\n".join(lineas), inline=False)
@@ -5241,10 +5352,10 @@ class TkaOracle(commands.Cog):
                     coord = _coords(p)
                     shield = _shield_text(p)
             return (
-                f"**{member.get('nick_name', '?')}** — {_power(member.get('power'))} • {coord} • {shield}"
+                f"**{member.get('nick_name', '?')}** — {_power(_member_field(member, 'power', 'total_power', 'score'))} • {coord} • {shield}"
             )
 
-        top10 = sorted(roster, key=lambda x: _int0(x.get("power")), reverse=True)[:10]
+        top10 = sorted(roster, key=lambda x: _int0(_member_field(x, "power", "total_power", "score")), reverse=True)[:10]
         lineas = await asyncio.gather(*(_hive_line(m) for m in top10))
         if lineas:
             embed.add_field(name="🔝 Top 10 (coordenadas y escudo)", value="\n".join(lineas), inline=False)
@@ -6193,14 +6304,14 @@ class TkaOracle(commands.Cog):
         if not members:
             embed.description = "Sin miembros en la respuesta de Whiteout Stats."
         else:
-            powers = sorted((_int0(m.get("power")) for m in members), reverse=True)
+            powers = sorted((_int0(_member_field(m, "power", "total_power", "score")) for m in members), reverse=True)
             _field(embed, "Miembros", len(members))
             _field(embed, "Poder total", _power(sum(powers)))
             _field(embed, "Poder medio", _power(sum(powers) // len(powers)))
             _field(embed, "Mediana", _power(powers[len(powers) // 2]))
-            top = sorted(members, key=lambda m: _int0(m.get("power")), reverse=True)[:10]
+            top = sorted(members, key=lambda m: _int0(_member_field(m, "power", "total_power", "score")), reverse=True)[:10]
             embed.add_field(name="🔝 Top 10", value="\n".join(
-                f"**{m.get('nick_name', '?')}** — {_power(m.get('power'))} · {_furnace(m.get('furnace_level'))}"
+                f"**{m.get('nick_name', '?')}** — {_power(_member_field(m, 'power', 'total_power', 'score'))} · {_furnace(m.get('furnace_level'))}"
                 for m in top), inline=False)
         await self._secrets_reply(interaction, embed, "foto")
 
@@ -6252,7 +6363,7 @@ class TkaOracle(commands.Cog):
                 status, "el ranking") or _card("Error"), "rankings")
             return
         rows = _rows_from(data)
-        parsed = [x for x in (_rank_row(r) for r in rows) if x]
+        parsed = [x for x in (_rank_row(r) for r in rows) if x and x[1]]
         embed = _card(f"🏆 {_BOARD_LABELS[tablero]} — Estado {kid} (top {len(parsed)})")
         found = _ranking_search(rows, values.get("buscar", ""))
         if found:
@@ -6631,6 +6742,93 @@ class TkaOracle(commands.Cog):
         embed = _card(_t(idioma, "idioma_ok_t"), lang=idioma)
         embed.description = _t(idioma, "idioma_ok_x", lang_name=lang_name)
         await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    # -- /actualizar-bot (solo dueño: despliegue rápido en mini-2) --
+
+    async def _is_bot_owner(self, interaction: discord.Interaction) -> bool:
+        try:
+            return bool(await self.bot.is_owner(interaction.user))
+        except Exception:
+            return False
+
+    async def _actualizar_confirm(self, interaction: discord.Interaction):
+        # Doble chequeo: el botón solo lo ve el dueño, pero se vuelve
+        # a verificar owner antes de dejar el trigger.
+        if not await self._is_bot_owner(interaction):
+            await interaction.response.edit_message(
+                embed=_error_embed("Solo el dueño del bot",
+                                   "Este comando es solo para Brandon.", "es"),
+                view=None)
+            return
+        try:
+            await asyncio.to_thread(_update_request_write, interaction.user.id)
+        except FileExistsError:
+            await interaction.response.edit_message(
+                embed=_card("Ya hay una actualización en curso",
+                            "Espera a que termine y revisa con "
+                            "`/actualizar-bot estado`."),
+                view=None)
+            return
+        except OSError as exc:
+            logger.warning("TKA Oracle: no se pudo dejar el trigger de actualización: %s", exc)
+            await interaction.response.edit_message(
+                embed=_error_embed(
+                    "No se pudo lanzar la actualización",
+                    "No pude escribir el archivo de disparo en mini-2. "
+                    "El bot sigue como estaba.", "es"),
+                view=None)
+            return
+        await interaction.response.edit_message(
+            embed=_card(
+                "Actualización lanzada 🚀",
+                "Mini-2 baja GitHub `main`, respalda el código actual, "
+                "verifica sintaxis, reinicia solo TKA bot y revisa logs "
+                "(módulos, comandos sincronizados, registro). Si algo "
+                "falla, revierte solo a la versión anterior.\n\n"
+                "El bot se va a desconectar unos segundos. Cuando vuelva, "
+                "revisa el resultado con `/actualizar-bot estado`."),
+            view=None)
+
+    @app_commands.command(name="actualizar-bot", description="Solo dueño: actualiza TKA bot desde GitHub main y lo reinicia (Oracle mini-2).")
+    @app_commands.describe(accion="actualizar = desplegar main; estado = ver el resultado de la última actualización")
+    @app_commands.choices(accion=[
+        app_commands.Choice(name="actualizar", value="actualizar"),
+        app_commands.Choice(name="estado", value="estado"),
+    ])
+    @app_commands.default_permissions(administrator=True)
+    @_always_reply
+    async def actualizar_bot(self, interaction: discord.Interaction,
+                             accion: str = "actualizar"):
+        if not await self._is_bot_owner(interaction):
+            await interaction.response.send_message(
+                embed=_error_embed("Solo el dueño del bot",
+                                   "Este comando es solo para Brandon.", "es"),
+                ephemeral=True)
+            return
+        if accion == "estado":
+            result = await asyncio.to_thread(_update_result_read)
+            if os.path.exists(_UPDATE_TRIGGER):
+                text = ("Hay una actualización pedida/en curso ahora mismo."
+                        + (f"\n\nÚltimo resultado anterior:\n{result}" if result else ""))
+            elif result:
+                text = result
+            else:
+                text = ("Todavía no hay resultado guardado. Si acabas de "
+                        "actualizar, espera a que el bot vuelva y prueba "
+                        "de nuevo.")
+            await interaction.response.send_message(
+                embed=_card("Estado de actualización", text[:3500]),
+                ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=_card(
+                "¿Actualizo TKA bot desde GitHub main?",
+                "Mini-2 respalda el código actual, baja `main`, verifica "
+                "sintaxis, reinicia solo este bot y revisa logs. No toca "
+                "la base de datos, el registro de 127 ni la llave. Si el "
+                "arranque falla, revierte solo."),
+            view=_ActualizarConfirmView(self, interaction.user.id),
+            ephemeral=True)
 
     # -- /restaurar (respaldo del bot: alianzas, miembros, llave, ajustes) --
 

@@ -11,3 +11,6 @@ captcha_images
 .vscode
 CLAUDE.md
 tests/sim/gallery/
+.actualizar-trigger
+.actualizar-resultado.txt
+.actualizar-backups/
