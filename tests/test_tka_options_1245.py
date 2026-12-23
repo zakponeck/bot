@@ -49,3 +49,22 @@ def test_alerts_destination_and_weekly_schedule():
     assert "now.weekday() == 0 and now.hour >= 14" in SRC
     # No tocar fuente de códigos/Concierge: solo lectura giftcode en semanal.
     assert "_weekly_gift_counts" in SRC
+
+
+def test_plain_slash_fallback_private_dm():
+    from cogs.tka_oracle import _parse_plain_slash
+    assert _parse_plain_slash("/find 308523309") == ("find", "308523309")
+    assert _parse_plain_slash("/jugador Josephira420") == ("jugador", "Josephira420")
+    assert _parse_plain_slash("/salud-bot") == ("salud-bot", "")
+    assert _parse_plain_slash("/settings-secrets") == ("settings-secrets", "")
+    assert _parse_plain_slash("hola /find 1") is None
+    assert _parse_plain_slash("/find") == ("find", "")
+    # Respaldo por DM, sin publicar en canal ni vigilar escudo de Josephira.
+    assert "_PlainSlashInteraction" in SRC and "await self.user.send" in SRC
+    assert "308523309" not in SRC and "Josephira" not in SRC
+
+
+def test_weekly_and_member_delivery_retry():
+    # Marcar/guardar solo tras entregar, para reintentar si DM/canal falla.
+    assert "if await self._send_owner_dm_embed" in SRC
+    assert "_pending_member_snapshot" in SRC

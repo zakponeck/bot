@@ -2912,6 +2912,68 @@ def _always_reply(fn=None, *, timeout=90):
     return wrapper
 
 
+_PLAIN_SLASH_RE = re.compile(
+    r"^/(find|jugador|salud-bot|settings-secrets)(?:\s+(.+?))?\s*$",
+    re.IGNORECASE)
+
+
+def _parse_plain_slash(content):
+    """Discord móvil/web a veces manda el slash como texto plano.
+
+    Devuelve (comando, argumento) solo para los comandos nuevos que
+    Brandon pidió probar; cualquier otro texto se ignora. El respaldo
+    responde por DM, nunca publica en el canal donde se escribió.
+    """
+    m = _PLAIN_SLASH_RE.match(str(content or "").strip())
+    if not m:
+        return None
+    return m.group(1).lower(), (m.group(2) or "").strip()
+
+
+class _PlainSlashResponse:
+    def __init__(self, owner):
+        self.owner = owner
+    def is_done(self):
+        return self.owner.done
+    async def defer(self, **_kwargs):
+        self.owner.done = True
+    async def send_message(self, content=None, embed=None, view=None, **_kwargs):
+        self.owner.done = True
+        await self.owner._dm(content=content, embed=embed, view=view)
+
+
+class _PlainSlashFollowup:
+    def __init__(self, owner):
+        self.owner = owner
+    async def send(self, content=None, embed=None, view=None, file=None, **_kwargs):
+        await self.owner._dm(content=content, embed=embed, view=view, file=file)
+
+
+class _PlainSlashInteraction:
+    """Adaptador mínimo: reutiliza el callback slash real, pero entrega
+    todo por DM al autor. Así un /find en texto plano no queda sin
+    respuesta ni publica datos en un canal."""
+    def __init__(self, message):
+        self.user = message.author
+        self.guild = getattr(message, "guild", None)
+        self.channel = getattr(message, "channel", None)
+        self.done = False
+        self.response = _PlainSlashResponse(self)
+        self.followup = _PlainSlashFollowup(self)
+    async def _dm(self, content=None, embed=None, view=None, file=None):
+        kwargs = {}
+        if content:
+            kwargs["content"] = str(content)[:2000]
+        if embed is not None:
+            kwargs["embed"] = _sanitize_embed(embed)
+        if view is not None:
+            kwargs["view"] = view
+        if file is not None:
+            kwargs["file"] = file
+        if kwargs:
+            await self.user.send(**kwargs)
+
+
 # --- Base de datos local (solo lectura) ---------------------------------------
 
 
@@ -4521,9 +4583,9 @@ class SettingsSecretsView(discord.ui.View):
         return True
 
     async def _on_select(self, interaction: discord.Interaction):
-        await self.cog._secrets_show(interaction, self.values[0]
-                                     if hasattr(self, "values") else
-                                     interaction.data["values"][0])
+        values = (interaction.data or {}).get("values") or []
+        if values:
+            await self.cog._secrets_show(interaction, values[0])
 
     def _make_callback(self, action):
         async def callback(interaction: discord.Interaction):
@@ -4633,6 +4695,7 @@ class TkaOracle(commands.Cog):
         self._user_lang: dict[int, str] = {}
         self._langs_loaded = False
         self._started_at = time.time()
+        self._pending_member_snapshot = None
         self._load_user_langs_once()
         try:
             asyncio.get_running_loop()
@@ -4706,6 +4769,45 @@ class TkaOracle(commands.Cog):
         self._secrets_watch_loop.cancel()
         if self._session and not self._session.closed:
             await self._session.close()
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        """Respaldo privado si Discord convierte el slash en texto.
+
+        Causa vista el 2026-12-23: en la vista web móvil, /find se
+        envió como mensaje plano y TKA bot no respondió (otro bot sí
+        reaccionó). Aquí se ejecuta el mismo callback slash y la
+        respuesta va por DM; no se publica en canales y no se toca
+        ningún registro ni vigilancia de escudo.
+        """
+        author = getattr(message, "author", None)
+        if author is None or getattr(author, "bot", False):
+            return
+        parsed = _parse_plain_slash(getattr(message, "content", ""))
+        if not parsed:
+            return
+        command, argument = parsed
+        fake = _PlainSlashInteraction(message)
+        try:
+            if command in ("find", "jugador") and not argument:
+                await fake._dm(content=f"Uso: `/{command} <nombre o FID>` — elige el comando de **TKA bot** en el menú slash o mándamelo así por DM.")
+                return
+            callback = {
+                "find": self.find.callback,
+                "jugador": self.jugador.callback,
+                "salud-bot": self.salud_bot.callback,
+                "settings-secrets": self.settings_secrets.callback,
+            }[command]
+            if command in ("find", "jugador"):
+                await callback(self, fake, jugador=argument)
+            else:
+                await callback(self, fake)
+        except Exception:
+            logger.exception("TKA Oracle: respaldo texto /%s falló", command)
+            try:
+                await fake._dm(content="No pude ejecutar ese comando ahora; inténtalo desde el menú slash eligiendo **TKA bot**.")
+            except Exception:
+                pass
 
     def _load_key_sync(self) -> str:
         """Llave de Player Sync (settings DB) o WOS_STATS_KEY. Nunca se registra."""
@@ -6355,6 +6457,10 @@ class TkaOracle(commands.Cog):
             embed = await self._secrets_embed("avisos")
             embed.add_field(name="🔄 Revisión", value="\n".join(lines)[:1000] if lines else "Sin cambios nuevos (o foto sembrada).", inline=False)
             await self._secrets_reply(interaction, embed, "avisos")
+            if lines and self._pending_member_snapshot is not None:
+                await asyncio.to_thread(_member_snapshot_save, self._pending_member_snapshot)
+                await asyncio.to_thread(_weekly_snapshot_maybe_save, self._pending_member_snapshot)
+                self._pending_member_snapshot = None
             return
         if action == "saludbot_now":
             await interaction.response.defer()
@@ -6846,8 +6952,13 @@ class TkaOracle(commands.Cog):
             return []
         old = await asyncio.to_thread(_member_snapshot_load)
         lines = _member_change_lines(old, current)
-        await asyncio.to_thread(_member_snapshot_save, current)
-        await asyncio.to_thread(_weekly_snapshot_maybe_save, current)
+        if not lines:
+            await asyncio.to_thread(_member_snapshot_save, current)
+            await asyncio.to_thread(_weekly_snapshot_maybe_save, current)
+        else:
+            # No guardar la foto hasta entregar el aviso: si el DM falla,
+            # el siguiente ciclo reintenta en vez de perder el cambio.
+            self._pending_member_snapshot = current
         return lines
 
     async def _send_owner_dm(self, title, lines):
@@ -6966,14 +7077,15 @@ class TkaOracle(commands.Cog):
                 # Lunes ~08:00 CST: DM al dueño (orden de Brandon) y, solo si
                 # activó weekly_alerts en un canal, también en ese canal.
                 if _secrets_config_get("last_weekly_dm_week") != week:
-                    await asyncio.to_thread(_secrets_config_set, "last_weekly_dm_week", week)
-                    await self._send_owner_dm_embed(await self._weekly_embed())
+                    # Marcar la semana solo tras entregar: si falla, reintenta.
+                    if await self._send_owner_dm_embed(await self._weekly_embed()):
+                        await asyncio.to_thread(_secrets_config_set, "last_weekly_dm_week", week)
                 if (_secrets_config_get("weekly_alerts", "0") == "1"
                         and _secrets_config_get("last_weekly_week") != week):
-                    await asyncio.to_thread(_secrets_config_set, "last_weekly_week", week)
                     channel = await self._alert_channel()
                     if channel is not None:
                         await channel.send(embed=_sanitize_embed(await self._weekly_embed()))
+                        await asyncio.to_thread(_secrets_config_set, "last_weekly_week", week)
         except Exception:
             logger.exception("Settings Secrets: loop rápido falló")
 
@@ -6985,9 +7097,13 @@ class TkaOracle(commands.Cog):
                 await self._send_alert("👀 Watchlist — cambios", lines)
             member_lines = await self._check_member_changes()
             if member_lines:
-                await self._send_owner_dm("🔔 TKA — nombre y horno", member_lines)
+                delivered = await self._send_owner_dm("🔔 TKA — nombre y horno", member_lines)
                 if _secrets_config_get("member_alerts", "0") == "1":
                     await self._send_alert("🔔 TKA — nombre y horno", member_lines)
+                if delivered and self._pending_member_snapshot is not None:
+                    await asyncio.to_thread(_member_snapshot_save, self._pending_member_snapshot)
+                    await asyncio.to_thread(_weekly_snapshot_maybe_save, self._pending_member_snapshot)
+                    self._pending_member_snapshot = None
         except Exception:
             logger.exception("Settings Secrets: loop watchlist falló")
 
