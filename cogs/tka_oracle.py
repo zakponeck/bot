@@ -2436,6 +2436,36 @@ def _draw_hero_gear_glyph(draw, slot: str, x: int, y: int, size: int,
                       x + 0.75 * s, y + 0.75 * s], fill=color)
 
 
+def _premium_bg(img, W, H):
+    """Fondo premium TKA: degradado azul profundo, brillos hielo/dorados
+    y marco fino. Solo decoración; ningún dato se dibuja aquí."""
+    from PIL import ImageDraw
+    top, bottom = (7, 18, 42), (16, 42, 82)
+    px = img.load()
+    for yy in range(H):
+        t = yy / max(H - 1, 1)
+        c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        for xx in range(W):
+            px[xx, yy] = c
+    d = ImageDraw.Draw(img, "RGBA")
+    d.ellipse([W - 420, -260, W + 260, 420], fill=(0, 200, 255, 34))
+    d.ellipse([-300, H - 420, 360, H + 240], fill=(245, 179, 1, 26))
+    for i in range(7):
+        x = -200 + i * 230
+        d.line([(x, H), (x + 520, 0)], fill=(120, 200, 255, 16), width=26)
+    d.rounded_rectangle([18, 18, W - 19, H - 19], radius=34,
+                        outline=(245, 179, 1, 190), width=4)
+    d.rounded_rectangle([30, 30, W - 31, H - 31], radius=28,
+                        outline=(0, 200, 255, 90), width=2)
+    return d
+
+
+def _premium_panel(d, box, radius=28, fill=(13, 34, 68, 218),
+                   outline=(0, 200, 255, 120), width=3):
+    d.rounded_rectangle(box, radius=radius, fill=fill, outline=outline,
+                        width=width)
+
+
 def render_arena_card(heroes: list, player_line: str,
                       labyrinth=None, lang: str = "es") -> bytes | None:
     """Dibuja la tarjeta de imagen Arena Lineup (1200x1600 PNG), estilo
@@ -2468,13 +2498,15 @@ def render_arena_card(heroes: list, player_line: str,
         return None
     _ensure_hero_portraits()
     _ensure_hero_gear_assets()
-    W, H = 1200, 1600
+    W, H = 1200, 1720
     NAVY = (10, 24, 48)
-    LIGHT = (200, 220, 245)
+    LIGHT = (214, 231, 250)
     BLUE = (0, 200, 255)
+    GOLD = (245, 179, 1)
     ICE = (58, 130, 200)
     img = Image.new("RGB", (W, H), NAVY)
-    d = ImageDraw.Draw(img, "RGBA")
+    d = _premium_bg(img, W, H)
+    _premium_panel(d, [42, 42, 1158, 212], radius=30)
 
     # Cabecera
     if os.path.isfile(_CHIEF_LOGO):
@@ -2486,19 +2518,21 @@ def render_arena_card(heroes: list, player_line: str,
             pass
     d.text((185, 48), _plain(_t(lang, "arena_img_title")),
            font=_chief_card_font(52, True), fill="white")
-    d.text((60, 168), _plain(player_line), font=_chief_card_font(29),
+    d.text((60, 168), _fit_text(d, _plain(player_line), _chief_card_font(31, True), 1080), font=_chief_card_font(31, True),
            fill=LIGHT)
     if labyrinth is not None:
-        d.rounded_rectangle([860, 36, 1155, 128], radius=18,
-                            fill=(24, 60, 110), outline=BLUE, width=3)
-        d.text((1007, 46), _plain(_t(lang, "f_labyrinth")),
+        d.rounded_rectangle([860, 58, 1138, 150], radius=20,
+                            fill=(8, 28, 58, 235), outline=GOLD, width=4)
+        d.text((999, 66), _plain(_t(lang, "f_labyrinth")),
                font=_chief_card_font(26, True), fill=LIGHT, anchor="ma")
-        d.text((1007, 78), _num(labyrinth),
+        d.text((999, 98), _num(labyrinth),
                font=_chief_card_font(40, True), fill="white", anchor="ma")
 
     # Filas de héroe
-    y = 215
+    y = 232
     for hero in heroes:
+        _premium_panel(d, [42, y - 8, 1158, y + 248], radius=28,
+                       fill=(10, 30, 62, 205))
         name = _plain(hero.get("name", "?"))
         # Retrato 200x200 (o inicial si no hay archivo).
         px, py, ps = 40, y + 25, 200
@@ -2525,12 +2559,12 @@ def render_arena_card(heroes: list, player_line: str,
         d.rounded_rectangle([px, py, px + ps - 1, py + ps - 1],
                             radius=24, outline=BLUE, width=4)
         # Nombre y línea de nivel/estrellas/habilidades.
-        d.text((265, y + 4), _fit_text(d, name, _chief_card_font(36, True), 880),
-               font=_chief_card_font(36, True), fill="white")
+        d.text((265, y + 4), _fit_text(d, name, _chief_card_font(40, True), 880),
+               font=_chief_card_font(40, True), fill="white")
         line = (f"{_t(lang, 'lvl_abbr')} {hero.get('level', '—')}  •  "
                 f"{hero.get('stars', '—')}★  •  "
                 f"{_t(lang, 'skills_label')} {hero.get('skills', '—')}")
-        d.text((265, y + 56), _plain(line), font=_chief_card_font(30),
+        d.text((265, y + 58), _plain(line), font=_chief_card_font(32, True),
                fill=LIGHT)
         # 5 casillas de equipo con su nivel, mejora y calidad.
         gear = hero.get("gear") or {}
@@ -2592,10 +2626,10 @@ def render_arena_card(heroes: list, player_line: str,
             d.text((tx + ts // 2, ty + 112),
                    f"{_t(lang, 'lvl_abbr')} {level}",
                    font=_chief_card_font(30, True), fill="white", anchor="ma")
-        y += 266
+        y += 272
 
-    d.text((60, H - 52), "TKA BOT  •  The Kings Assemble",
-           font=_chief_card_font(30, True), fill=BLUE)
+    d.text((60, H - 58), "TKA BOT  •  The Kings Assemble",
+           font=_chief_card_font(32, True), fill=GOLD)
 
     import io
     buf = io.BytesIO()
@@ -2631,13 +2665,15 @@ def render_chief_gear_card(pieces: list, player_line: str,
     if not any(grid):
         return None
 
-    W, H = 1200, 1600
+    W, H = 1200, 1520
     NAVY = (10, 24, 48)
-    PANEL = (220, 233, 247)
-    LIGHT = (200, 220, 245)
+    PANEL = (13, 34, 68)
+    LIGHT = (214, 231, 250)
     BLUE = (0, 200, 255)
+    GOLD = (245, 179, 1)
     img = Image.new("RGB", (W, H), NAVY)
-    d = ImageDraw.Draw(img, "RGBA")
+    d = _premium_bg(img, W, H)
+    _premium_panel(d, [42, 42, 1158, 205], radius=30)
 
     # Cabecera
     if os.path.isfile(_CHIEF_LOGO):
@@ -2653,11 +2689,17 @@ def render_chief_gear_card(pieces: list, player_line: str,
            font=_chief_card_font(30), fill=LIGHT)
 
     # Línea del jugador (nombre, alianza, horno, FID; nunca se traduce)
-    d.text((60, 225), player_line, font=_chief_card_font(30),
-           fill=(220, 230, 245))
+    _premium_panel(d, [42, 218, 1158, 282], radius=22,
+                   fill=(8, 28, 58, 225), outline=(245, 179, 1, 150))
+    _psize = 32
+    while _psize > 24 and d.textlength(
+            _plain(player_line), font=_chief_card_font(_psize, True)) > 1070:
+        _psize -= 2
+    d.text((64, 232), _plain(player_line),
+           font=_chief_card_font(_psize, True), fill="white")
 
     # Panel de piezas
-    d.rounded_rectangle([40, 285, 1160, 1195], radius=30, fill=PANEL)
+    _premium_panel(d, [42, 298, 1158, 1212], radius=30, fill=(13, 34, 68, 218))
     TILE = 320
     XS = [70, 440, 810]
     YS = [325, 755]
@@ -2677,7 +2719,7 @@ def render_chief_gear_card(pieces: list, player_line: str,
             cx = x + TILE // 2
             d.text((cx, y + TILE + 14), _chief_card_label(
                 {"slot": _CHIEF_GRID_ORDER[idx]}, lang),
-                font=_chief_card_font(36, True), fill=NAVY, anchor="ma")
+                font=_chief_card_font(38, True), fill="white", anchor="ma")
             d.text((cx, y + TILE + 60), _t(lang, "equipo_no_piece"),
                    font=_chief_card_font(29), fill=(120, 130, 145),
                    anchor="ma")
@@ -2723,7 +2765,7 @@ def render_chief_gear_card(pieces: list, player_line: str,
         # Etiquetas debajo de la casilla.
         cx = x + TILE // 2
         d.text((cx, y + TILE + 14), _chief_card_label(piece, lang),
-               font=_chief_card_font(36, True), fill=NAVY, anchor="ma")
+               font=_chief_card_font(38, True), fill="white", anchor="ma")
         tiers = _TIER_NAME.get(lang) or _TIER_NAME["es"]
         tier_name = tiers.get(tier_key, str(piece.get("tier") or "—"))
         level = piece.get("tier_level")
@@ -2732,7 +2774,7 @@ def render_chief_gear_card(pieces: list, player_line: str,
                fill=colour, anchor="ma")
 
     # Pie: leyenda de los tiers que salen + nota de estrellas + TKA BOT.
-    fy = 1225
+    fy = 1242
     d.text((60, fy), _t(lang, "equipo_star_note"),
            font=_chief_card_font(28), fill=(255, 210, 90))
     ly = fy + 48
@@ -2744,8 +2786,8 @@ def render_chief_gear_card(pieces: list, player_line: str,
                             fill=_chief_tier_color(tier_key))
         d.text((lx + 46, ly2 - 2), tiers.get(tier_key, tier_key),
                font=_chief_card_font(29, True), fill="white")
-    d.text((60, ly + 106), "TKA BOT  •  The Kings Assemble",
-           font=_chief_card_font(30, True), fill=BLUE)
+    d.text((60, ly + 112), "TKA BOT  •  The Kings Assemble",
+           font=_chief_card_font(32, True), fill=GOLD)
 
     import io
     buf = io.BytesIO()
@@ -3874,15 +3916,22 @@ def _jugador_embed(p, data, fid, lang="es", note=None, stats_data=None,
         data = {}
     alliance = _alliance_dict(p)
     embed = _card(
-        f"{p.get('nick_name') or 'Jugador'}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
+        f"👑 {p.get('nick_name') or 'Jugador'}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
+        description=(
+            f"**[{alliance.get('abbr', '—')}] {alliance.get('name', '')}**"
+            f"  •  {_furnace(p.get('furnace_level'))}"
+            f"  •  ⚡ **{_power(p.get('power'))}**"
+            f"  •  ⚔️ **{_num(p.get('kills'))}**").strip(),
         lang=lang,
     )
+    embed.color = 0xF5B301
+    embed.set_author(name="TKA BOT  •  The Kings Assemble")
     avatar = p.get("avatar_url")
     if isinstance(avatar, str) and avatar.startswith(("http://", "https://")):
         embed.set_thumbnail(url=avatar)
-    _field(embed, _t(lang, "f_power"), _power(p.get("power")))
-    _field(embed, _t(lang, "f_furnace"), _furnace(p.get("furnace_level")))
-    _field(embed, _t(lang, "f_kills"), _num(p.get("kills")))
+    _field(embed, _t(lang, "f_power"), f"**{_power(p.get('power'))}**")
+    _field(embed, _t(lang, "f_furnace"), f"**{_furnace(p.get('furnace_level'))}**")
+    _field(embed, _t(lang, "f_kills"), f"**{_num(p.get('kills'))}**")
     _field(embed, _t(lang, "f_vip"), _vip_text(p.get("vip")))
     _field(embed, _t(lang, "f_alliance"),
            f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
@@ -5054,6 +5103,33 @@ class _ActualizarConfirmView(discord.ui.View):
             view=None)
 
 
+class _RefreshView(discord.ui.View):
+    """Botón Refrescar estilo Oracle en arena/jugador/find/equipo.
+
+    Solo quien pidió la tarjeta puede pulsarlo (cuida la cuota gratis).
+    Al pulsar, el cog repite el comando con wait=60 y sin caché local:
+    espera la búsqueda en vivo de Whiteout Stats y manda tarjeta nueva
+    con su fecha/confianza. La tarjeta vieja queda con el botón
+    deshabilitado para no gastar consultas repetidas."""
+    def __init__(self, cog, command, jugador, owner_id, lang="es"):
+        super().__init__(timeout=900)
+        self.cog, self.command = cog, command
+        self.jugador, self.owner_id, self.lang = jugador, owner_id, lang
+        btn = discord.ui.Button(
+            label="🔄 Refrescar", style=discord.ButtonStyle.primary, row=0)
+        btn.callback = self._click
+        self.add_item(btn)
+
+    async def _click(self, interaction: discord.Interaction):
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "Solo quien pidió esta tarjeta puede refrescarla "
+                "(cuida la cuota gratuita). Pide tu propia tarjeta y "
+                "ahí sí podrás refrescar.", ephemeral=True)
+            return
+        await self.cog._do_refresh(interaction, self)
+
+
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
 
@@ -5072,6 +5148,7 @@ class TkaOracle(commands.Cog):
         self._langs_loaded = False
         self._started_at = time.time()
         self._pending_member_snapshot = None
+        self._refresh_last: dict[tuple, float] = {}
         self._load_user_langs_once()
         try:
             asyncio.get_running_loop()
@@ -5263,15 +5340,16 @@ class TkaOracle(commands.Cog):
             lang,
         )
 
-    async def _send(self, interaction: discord.Interaction, embed: discord.Embed):
+    async def _send(self, interaction: discord.Interaction, embed: discord.Embed,
+                    view=None):
         """Siempre intenta responder; si el follow-up falla, lo registra
         en vez de dejar el comando en silencio."""
         embed = _sanitize_embed(embed)
         try:
             if interaction.response.is_done():
-                await interaction.followup.send(embed=embed)
+                await interaction.followup.send(embed=embed, view=view)
             else:
-                await interaction.response.send_message(embed=embed)
+                await interaction.response.send_message(embed=embed, view=view)
         except Exception as exc:  # embed inválido/expirada/canal borrado
             logger.warning("TKA Oracle: no se pudo responder la interacción: %s", exc)
             try:
@@ -5284,18 +5362,59 @@ class TkaOracle(commands.Cog):
                 pass
 
     async def _send_file(self, interaction: discord.Interaction,
-                         png: bytes, filename: str, content: str):
+                         png: bytes, filename: str, content: str, view=None):
         """Manda un PNG como archivo adjunto (la tarjeta de imagen del
         equipo). Best-effort: si falla, solo queda registrado."""
         try:
             import io
             file = discord.File(io.BytesIO(png), filename=filename)
             if interaction.response.is_done():
-                await interaction.followup.send(file=file, content=content)
+                await interaction.followup.send(file=file, content=content, view=view)
             else:
-                await interaction.response.send_message(file=file, content=content)
+                await interaction.response.send_message(file=file, content=content, view=view)
         except Exception as exc:
             logger.warning("TKA Oracle: no se pudo mandar la imagen: %s", exc)
+
+    def _refresh_view(self, interaction, command, jugador, lang="es"):
+        uid = getattr(getattr(interaction, "user", None), "id", None)
+        return _RefreshView(self, command, str(jugador), uid, lang)
+
+    async def _do_refresh(self, interaction, view: _RefreshView):
+        key = (view.command, view.jugador)
+        now = time.monotonic()
+        last = self._refresh_last.get(key, 0.0)
+        if now - last < 90:
+            await interaction.response.send_message(
+                f"Espera {int(90 - (now - last))} s para refrescar otra vez "
+                "(Whiteout Stats gratis: 60/min y 5.000/día).",
+                ephemeral=True)
+            return
+        self._refresh_last[key] = now
+        await interaction.response.defer(thinking=True)
+        # Deshabilita el botón de la tarjeta vieja.
+        try:
+            for item in view.children:
+                item.disabled = True
+            if getattr(interaction, "message", None) is not None:
+                await interaction.message.edit(view=view)
+        except Exception:
+            pass
+        impl = {
+            "arena": self._arena_impl,
+            "jugador": self._jugador_impl,
+            "find": self._find_impl,
+            "equipo": self._equipo_impl,
+        }[view.command]
+        try:
+            await asyncio.wait_for(
+                impl(interaction, view.jugador, refresh=True), timeout=120)
+        except Exception:
+            logger.exception("TKA Oracle: refrescar /%s falló", view.command)
+            await self._send(interaction, _error_embed(
+                "No se pudo refrescar",
+                "Whiteout Stats no respondió a tiempo. La tarjeta "
+                "anterior sigue válida con su fecha; inténtalo en un rato.",
+                view.lang))
 
     async def _resolve_fid(self, texto: str, lang: str = "es"):
         """'123456' -> (FID, None, None); un nombre -> (FID, None, nota).
@@ -5325,7 +5444,8 @@ class TkaOracle(commands.Cog):
         lista = "\n".join(f"• {name} — FID `{fid}`" for fid, name, *_ in matches)
         return None, _t(lang, "resolve_several", lista=lista), None
 
-    async def _player_for_gear(self, interaction, jugador: str, lang: str = "es"):
+    async def _player_for_gear(self, interaction, jugador: str, lang: str = "es",
+                               refresh: bool = False):
         """Resuelve nombre/FID y pide base + chief_gear para /equipo.
         Igual que /arena: si la primera llamada no trae equipo de
         gobernador, un solo reintento con wait=60 (la búsqueda en vivo
@@ -5337,13 +5457,16 @@ class TkaOracle(commands.Cog):
         if error:
             return None, None, None, _error_embed(
                 _t(lang, "err_not_found_t"), error, lang), None
+        params = {"include": "base,chief_gear"}
+        if refresh:
+            params["wait"] = 60
         status, data = await self._get(
-            f"/players/{fid}", {"include": "base,chief_gear"})
+            f"/players/{fid}", params, no_cache=refresh)
         if status != 200 or not isinstance(data, dict):
             return None, None, None, self._api_error(
                 status, _t(lang, "what_player", fid=fid), lang), None
         p = _player_from(data)
-        if not _parse_chief_gear(p):
+        if not refresh and not _parse_chief_gear(p):
             # Whiteout Stats puede no tener el equipo guardado: la
             # copia que guarda solo trae `base` si el perfil completo
             # de ese jugador nunca se escaneó. `wait` retiene la
@@ -5365,19 +5488,28 @@ class TkaOracle(commands.Cog):
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
     @_always_reply(timeout=90)
     async def jugador(self, interaction: discord.Interaction, jugador: str):
-        await interaction.response.defer(thinking=True)
+        await self._jugador_impl(interaction, jugador)
+
+    async def _jugador_impl(self, interaction, jugador: str,
+                            refresh: bool = False):
+        if not interaction.response.is_done():
+            await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
         fid, error, note = await self._resolve_fid(jugador, lang)
         if error:
             await self._send(interaction, _error_embed(_t(lang, "err_not_found_t"), error, lang))
             return
+        params = {"include": "base,ranks,chief_gear,troops"}
+        if refresh:
+            params["wait"] = 60
         status, data = await self._get(
-            f"/players/{fid}", {"include": "base,ranks,chief_gear,troops"})
+            f"/players/{fid}", params, no_cache=refresh)
         # El desglose es opcional: nunca debe colgar la tarjeta principal.
         # /stats puede tardar/encolar escaneo; si no llega en 8 s se omite.
         try:
             _st_stats, stats_data = await asyncio.wait_for(
-                self._get(f"/players/{fid}/stats"), timeout=8)
+                self._get(f"/players/{fid}/stats", no_cache=refresh),
+                timeout=20 if refresh else 8)
         except Exception:
             _st_stats, stats_data = 503, None
         if status != 200 or not isinstance(data, dict):
@@ -5392,7 +5524,9 @@ class TkaOracle(commands.Cog):
             stats_data=stats_data if _st_stats == 200 else None,
             local=local,
             alliance_tag=_alliance_tag(local[3], mapping) if local else None)
-        await self._send(interaction, embed)
+        await self._send(
+            interaction, embed,
+            view=self._refresh_view(interaction, "jugador", jugador, lang))
         # La tarjeta de imagen del equipo (misma consulta, sin pedir
         # nada más): Oracle no la tiene, el TKA bot sí. Si no hay equipo
         # escaneado, no se manda imagen (el campo de texto ya lo dijo).
@@ -5432,10 +5566,15 @@ class TkaOracle(commands.Cog):
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
     @_always_reply
     async def equipo(self, interaction: discord.Interaction, jugador: str):
-        await interaction.response.defer(thinking=True)
+        await self._equipo_impl(interaction, jugador)
+
+    async def _equipo_impl(self, interaction, jugador: str,
+                           refresh: bool = False):
+        if not interaction.response.is_done():
+            await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
         p, fid, note, err, last_data = await self._player_for_gear(
-            interaction, jugador, lang)
+            interaction, jugador, lang, refresh=refresh)
         if err:
             await self._send(interaction, err)
             return
@@ -5467,7 +5606,8 @@ class TkaOracle(commands.Cog):
                 _t(lang, "equipo_no_data_t"),
                 text + _retry_info_text(last_data, lang) + "\n"
                 + _source_confidence_text(last_data, p, lang, [reason]),
-                lang))
+                lang),
+                view=self._refresh_view(interaction, "equipo", jugador, lang))
             return
         try:
             png = await asyncio.to_thread(
@@ -5485,7 +5625,9 @@ class TkaOracle(commands.Cog):
         caption = f"{caption}\n{_source_confidence_text(last_data, p, lang)}"
         if note:
             caption = f"{caption}\n{note}"
-        await self._send_file(interaction, png, f"equipo-{fid}.png", caption)
+        await self._send_file(
+            interaction, png, f"equipo-{fid}.png", caption,
+            view=self._refresh_view(interaction, "equipo", jugador, lang))
 
     @equipo.autocomplete("jugador")
     async def _equipo_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -5716,12 +5858,21 @@ class TkaOracle(commands.Cog):
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
     @_always_reply
     async def find(self, interaction: discord.Interaction, jugador: str):
-        await interaction.response.defer(thinking=True)
+        await self._find_impl(interaction, jugador)
+
+    async def _find_impl(self, interaction, jugador: str,
+                         refresh: bool = False):
+        if not interaction.response.is_done():
+            await interaction.response.defer(thinking=True)
         fid, error, note = await self._resolve_fid(jugador)
         if error:
             await self._send(interaction, _error_embed("No lo encontré", error))
             return
-        status, data = await self._get(f"/players/{fid}", {"include": "base"})
+        params = {"include": "base"}
+        if refresh:
+            params["wait"] = 60
+        status, data = await self._get(
+            f"/players/{fid}", params, no_cache=refresh)
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"el jugador `{fid}`"))
             return
@@ -5755,7 +5906,10 @@ class TkaOracle(commands.Cog):
         )
         if note:
             embed.add_field(name="⚠️ Nombre duplicado", value=note, inline=False)
-        await self._send(interaction, embed)
+        embed.color = 0xF5B301
+        await self._send(
+            interaction, embed,
+            view=self._refresh_view(interaction, "find", jugador))
 
     @find.autocomplete("jugador")
     async def _find_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -6020,7 +6174,12 @@ class TkaOracle(commands.Cog):
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
     @_always_reply
     async def arena(self, interaction: discord.Interaction, jugador: str):
-        await interaction.response.defer(thinking=True)
+        await self._arena_impl(interaction, jugador)
+
+    async def _arena_impl(self, interaction, jugador: str,
+                          refresh: bool = False):
+        if not interaction.response.is_done():
+            await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
         try:
             fid, error, note = await self._resolve_fid(jugador, lang)
@@ -6032,8 +6191,11 @@ class TkaOracle(commands.Cog):
             # (una llamada más ligera = respuesta más rápida y menos
             # consultas gastadas). `heroes` ya trae el equipo de cada
             # héroe según la documentación de Whiteout Stats.
+            params = {"include": "base,heroes"}
+            if refresh:
+                params["wait"] = 60
             status, data = await self._get(
-                f"/players/{fid}", {"include": "base,heroes"}
+                f"/players/{fid}", params, no_cache=refresh
             )
             if status != 200 or not isinstance(data, dict):
                 await self._send(interaction, self._api_error(
@@ -6042,7 +6204,7 @@ class TkaOracle(commands.Cog):
             p = _player_from(data)
             heroes = _parse_heroes(p)
             last_data = data
-            if not heroes:
+            if not refresh and not heroes:
                 # Whiteout Stats puede no tener la alineación guardada:
                 # la copia que guarda solo trae `base` si el perfil
                 # completo de ese jugador nunca se escaneó (p. ej. FID
@@ -6074,7 +6236,8 @@ class TkaOracle(commands.Cog):
                         ["alineación de arena (no escaneada u oculta; "
                          "no se puede distinguir)"]),
                     lang,
-                ))
+                ), view=self._refresh_view(
+                    interaction, "arena", jugador, lang))
                 return
             alliance = p.get("alliance") or {}
             lab = _labyrinth_score(p, data)
@@ -6097,8 +6260,10 @@ class TkaOracle(commands.Cog):
                            f"{_source_confidence_text(last_data, p, lang)}")
                 if note:
                     caption = f"{caption}\n{note}"
-                await self._send_file(interaction, png, f"arena-{fid}.png",
-                                      caption)
+                await self._send_file(
+                    interaction, png, f"arena-{fid}.png", caption,
+                    view=self._refresh_view(
+                        interaction, "arena", jugador, lang))
                 return
             embed = _card(
                 f"Arena Lineup — {p.get('nick_name', 'Jugador')}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
@@ -6132,7 +6297,10 @@ class TkaOracle(commands.Cog):
                 embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
             _add_source_field(embed, last_data, p, lang)
             embed.set_footer(text=_t(lang, "footer_card"))
-            await self._send(interaction, embed)
+            embed.color = 0xF5B301
+            await self._send(
+                interaction, embed,
+                view=self._refresh_view(interaction, "arena", jugador, lang))
         except Exception as exc:  # nunca dejar un defer sin respuesta
             logger.exception("TKA Oracle: /arena %s falló: %s", jugador, exc)
             await self._send(interaction, _error_embed(
