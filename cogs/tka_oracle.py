@@ -817,14 +817,12 @@ def _shield_text(player: dict, lang: str = "es") -> str:
     end = player.get("shield_endtime")
     if not end:
         return _t(lang, "shield_no_data")
-    try:
-        dt = datetime.fromisoformat(str(end).replace("Z", "+00:00"))
-        now = datetime.now(timezone.utc)
-        if dt > now:
-            return _t(lang, "shield_on", ts=int(dt.timestamp()))
-        return _t(lang, "shield_off")
-    except (ValueError, OSError):
+    dt = _parse_ts(end)
+    if dt is None:
         return _t(lang, "shield_until", end=end)
+    if dt > datetime.now(timezone.utc):
+        return _t(lang, "shield_on", ts=int(dt.timestamp()))
+    return _t(lang, "shield_off")
 
 
 def _coords(player: dict, lang: str = "es") -> str:
@@ -832,6 +830,213 @@ def _coords(player: dict, lang: str = "es") -> str:
     if x is None or y is None:
         return _t(lang, "coords_unavailable")
     return f"({x}, {y})"
+
+
+# --- Fuente, hora y confianza (opción 3, 23 dic 2026) -----------------------
+# Una tarjeta puede mezclar datos de distinta antigüedad (horno/alianza
+# distintos según la fuente y escudo sin escanear). Cada tarjeta
+# importante dice de dónde sale, de cuándo es si la API lo publica, qué
+# falta y por qué (oculto / no escaneado / no consta) y si el registro
+# local del bot no coincide. Nunca se inventa una hora: si Whiteout Stats
+# no la publica, se dice y la confianza baja a media.
+_SRC_LABELS = {
+    "es": {"field": "🧭 Fuente y confianza", "source": "Fuente: Whiteout Stats",
+           "at": "dato de <t:{ts}:F> (<t:{ts}:R>)",
+           "no_time": "la API no publicó la hora del escaneo (puede llevar hasta ~1 h de retraso)",
+           "stale": "copia guardada, actualización en cola",
+           "fresh": "marcado al día por la API",
+           "conf": "confianza {level}", "high": "alta", "medium": "media",
+           "low": "baja", "missing": "Falta: {what}",
+           "local_ok": "Registro local del bot: coincide en nombre/estado/alianza/horno.",
+           "local_none": "Registro local del bot: sin fila para este FID (no está en el registro o aún no sincroniza).",
+           "local_diff": "⚠️ Discrepancia con el registro local: {what}. Se muestra Whiteout Stats; el local puede ir atrasado (sync diario)."},
+    "en": {"field": "🧭 Source and confidence", "source": "Source: Whiteout Stats",
+           "at": "data from <t:{ts}:F> (<t:{ts}:R>)",
+           "no_time": "the API did not publish the scan time (may lag up to ~1 h)",
+           "stale": "stored copy, refresh queued",
+           "fresh": "marked up to date by the API",
+           "conf": "confidence {level}", "high": "high", "medium": "medium",
+           "low": "low", "missing": "Missing: {what}",
+           "local_ok": "Bot local registry: name/state/alliance/furnace match.",
+           "local_none": "Bot local registry: no row for this FID (not registered or not synced yet).",
+           "local_diff": "⚠️ Differs from the local registry: {what}. Showing Whiteout Stats; local may lag (daily sync)."},
+    "pl": {"field": "🧭 Źródło i pewność", "source": "Źródło: Whiteout Stats",
+           "at": "dane z <t:{ts}:F> (<t:{ts}:R>)",
+           "no_time": "API nie podało czasu skanu (może mieć do ~1 h opóźnienia)",
+           "stale": "zapisana kopia, odświeżenie w kolejce",
+           "fresh": "API oznacza jako aktualne",
+           "conf": "pewność {level}", "high": "wysoka", "medium": "średnia",
+           "low": "niska", "missing": "Brakuje: {what}",
+           "local_ok": "Lokalny rejestr bota: nazwa/stan/sojusz/piec zgodne.",
+           "local_none": "Lokalny rejestr bota: brak wiersza dla tego FID.",
+           "local_diff": "⚠️ Różnica względem rejestru lokalnego: {what}. Pokazano Whiteout Stats; lokalny może się spóźniać (sync dzienny)."},
+}
+_TS_KEYS = ("scanned_at", "last_scanned_at", "last_scan_at", "scan_time",
+            "cached_at", "updated_at", "last_updated_at", "fetched_at",
+            "generated_at", "as_of", "timestamp")
+
+
+def _parse_ts(value):
+    """Epoch (s o ms) o ISO -> datetime UTC, o None. Nunca inventa."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        ts = float(value)
+        if ts > 10_000_000_000:  # milisegundos
+            ts /= 1000.0
+        if ts <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            return _parse_ts(float(text))
+        except ValueError:
+            pass
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _data_timestamp(data, player=None, now=None):
+    """Hora del dato según la API, o None si no la publica.
+
+    Busca en la respuesta, su `meta` y el jugador; `age_seconds` se
+    convierte restándolo de ahora. La hora de la CONSULTA no se usa
+    como hora del escaneo: eso sería inventar frescura."""
+    now = now or datetime.now(timezone.utc)
+    containers = []
+    if isinstance(data, dict):
+        containers.append(data)
+        if isinstance(data.get("meta"), dict):
+            containers.append(data["meta"])
+    if isinstance(player, dict):
+        containers.append(player)
+    for box in containers:
+        for key in _TS_KEYS:
+            dt = _parse_ts(box.get(key))
+            if dt is not None:
+                return dt
+        age = box.get("age_seconds")
+        if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
+            return now - timedelta(seconds=float(age))
+    return None
+
+
+def _local_discrepancies(player, local, alliance_tag=None) -> list:
+    """Diferencias nombre/estado/alianza/horno API vs registro local.
+
+    `local` = (fid, nickname, kid, alliance_id, power, furnace_lv) o
+    None. El poder no se compara: cambia a cada rato y solo haría
+    ruido. Devuelve textos cortos 'campo: API X vs local Y'."""
+    if not local or not isinstance(player, dict):
+        return []
+    _fid, nick, kid, _alliance, _power_lv, furnace_lv = (list(local) + [None] * 6)[:6]
+    diffs = []
+    api_name = str(player.get("nick_name") or "").strip()
+    if api_name and nick and api_name.lower() != str(nick).strip().lower():
+        diffs.append(f"nombre API «{api_name}» vs local «{nick}»")
+    if player.get("kid") is not None and kid is not None \
+            and str(player["kid"]) != str(kid):
+        diffs.append(f"estado API {player['kid']} vs local {kid}")
+    api_tag = str(_alliance_dict(player).get("abbr") or "").strip()
+    if api_tag and alliance_tag and alliance_tag != "—" \
+            and api_tag.lower() != str(alliance_tag).lower():
+        diffs.append(f"alianza API [{api_tag}] vs local [{alliance_tag}]")
+    api_furnace = _furnace(player.get("furnace_level"))
+    local_furnace = _furnace(furnace_lv) if furnace_lv else "—"
+    if api_furnace != "—" and local_furnace != "—" and api_furnace != local_furnace:
+        diffs.append(f"horno API {api_furnace} vs local {local_furnace}")
+    return diffs
+
+
+def _source_confidence_text(data=None, player=None, lang="es", missing=None,
+                            local=None, alliance_tag=None, now=None) -> str:
+    """Bloque fuente/hora/confianza para una tarjeta.
+
+    Confianza alta solo con hora publicada reciente (≤1 h) y sin
+    huecos; media si la API no da hora o el dato es viejo; baja si
+    falta algo importante (oculto/no escaneado) o hay discrepancia
+    con el registro local."""
+    labels = _SRC_LABELS.get(lang) or _SRC_LABELS["es"]
+    now = now or datetime.now(timezone.utc)
+    dt = _data_timestamp(data, player, now=now)
+    parts = [labels["source"]]
+    if dt is not None:
+        parts.append(labels["at"].format(ts=int(dt.timestamp())))
+    else:
+        parts.append(labels["no_time"])
+    fresh = data.get("fresh") if isinstance(data, dict) else None
+    if fresh is False:
+        parts.append(labels["stale"])
+    elif fresh is True:
+        parts.append(labels["fresh"])
+    diffs = _local_discrepancies(player, local, alliance_tag)
+    if missing or diffs:
+        level = labels["low"]
+    elif dt is not None and (now - dt) <= timedelta(hours=1) and fresh is not False:
+        level = labels["high"]
+    else:
+        level = labels["medium"]
+    parts.append(labels["conf"].format(level=level))
+    lines = [" · ".join(parts) + "."]
+    if missing:
+        lines.append(labels["missing"].format(what="; ".join(missing)) + ".")
+    if local is not None:
+        if diffs:
+            lines.append(labels["local_diff"].format(what="; ".join(diffs)))
+        else:
+            lines.append(labels["local_ok"])
+    return "\n".join(lines)[:1024]
+
+
+def _add_source_field(embed, data=None, player=None, lang="es", missing=None,
+                      local=None, alliance_tag=None) -> None:
+    labels = _SRC_LABELS.get(lang) or _SRC_LABELS["es"]
+    embed.add_field(
+        name=labels["field"],
+        value=_source_confidence_text(data, player, lang, missing, local,
+                                      alliance_tag),
+        inline=False)
+
+
+def _hive_shield_coverage(rows, lang="es") -> str:
+    """Cobertura de escudos de los miembros CONSULTADOS en /hive.
+
+    `rows` = [(estado_escudo, hora_dato_o_None), ...] con estado
+    'on'/'off'/'unscanned'/'error'. 'Sin datos' nunca se cuenta como
+    sin escudo. Horas: solo las que la API publicó de verdad."""
+    total = len(rows)
+    on = sum(1 for s, _ in rows if s == "on")
+    off = sum(1 for s, _ in rows if s == "off")
+    unscanned = sum(1 for s, _ in rows if s == "unscanned")
+    error = sum(1 for s, _ in rows if s == "error")
+    lines = [
+        f"De los **{total}** miembros consultados (top 10 por poder, para "
+        f"no gastar cuota en todo el roster):",
+        f"🛡️ Con escudo confirmado: **{on}**",
+        f"🔓 Sin escudo confirmado (escudo vencido): **{off}**",
+        f"❔ No escaneados (sin dato, NO significa sin escudo): **{unscanned}**",
+    ]
+    if error:
+        lines.append(f"⚠️ Sin respuesta de la API en esta consulta: **{error}**")
+    stamps = [dt for _s, dt in rows if dt is not None]
+    if stamps:
+        oldest, newest = min(stamps), max(stamps)
+        lines.append(
+            f"🕒 Hora del dato: más viejo <t:{int(oldest.timestamp())}:R>, "
+            f"más nuevo <t:{int(newest.timestamp())}:R> "
+            f"({len(stamps)}/{total} con hora publicada).")
+    else:
+        lines.append("🕒 La API no publicó la hora de escaneo de estos "
+                     "miembros; el dato puede llevar hasta ~1 h de retraso.")
+    return "\n".join(lines)[:1024]
 
 
 def _card(title: str, description: str = "", lang: str = "es") -> discord.Embed:
@@ -3096,6 +3301,21 @@ def _top_furnaces(limit: int = 10):
         return []
 
 
+def _local_player(fid: int):
+    """Fila local (fid, nickname, kid, alliance, power, furnace_lv)
+    de db/users.sqlite, o None si ese FID no está en el registro.
+    Solo lectura, sin cuota: sirve para mostrar discrepancias entre
+    Whiteout Stats y el registro del bot en la tarjeta."""
+    try:
+        with closing(sqlite3.connect("db/users.sqlite", timeout=30.0)) as conn:
+            return conn.execute(
+                "SELECT fid, nickname, kid, alliance, power, furnace_lv "
+                "FROM users WHERE fid = ?", (fid,),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+
+
 def _local_nickname(fid: int):
     """Nombre actual de un jugador según db/users.sqlite, o None."""
     try:
@@ -3639,7 +3859,8 @@ def _troops_lines(raw) -> list:
     return lines
 
 
-def _jugador_embed(p, data, fid, lang="es", note=None, stats_data=None):
+def _jugador_embed(p, data, fid, lang="es", note=None, stats_data=None,
+                   local=None, alliance_tag=None):
     """Tarjeta de /jugador (función pura, testeable sin Discord).
 
     Robusta ante formas no documentadas de Whiteout Stats: alliance,
@@ -3719,6 +3940,22 @@ def _jugador_embed(p, data, fid, lang="es", note=None, stats_data=None):
     if note:
         embed.add_field(name=_t(lang, "f_dup"),
                         value=str(note)[:1024], inline=False)
+    # Fuente/hora/confianza (opción 3): qué falta y por qué, sin
+    # inventar. Escudo sin dato = ciudad no escaneada, no "sin escudo".
+    missing = []
+    if _shield_state(p)[0] == "unknown":
+        missing.append("escudo (ciudad no escaneada)")
+    if not alliance.get("abbr"):
+        missing.append("alianza (no escaneada o sin alianza; no se puede distinguir)")
+    if not gear_text:
+        missing.append("equipo de gobernador (oculto)" if _chief_gear_hidden(p)
+                       else "equipo de gobernador (no escaneado)")
+    if not troops:
+        missing.append("tropas (no escaneadas)")
+    if not ranks:
+        missing.append("rankings (no escaneados)")
+    _add_source_field(embed, data, p, lang, missing or None, local,
+                      alliance_tag)
     embed.set_footer(text=_t(lang, "footer_card"))
     return embed
 
@@ -4045,15 +4282,10 @@ def _secrets_config_set(key, value):
         logger.warning("Settings Secrets: no se pudo guardar %s: %s", key, exc)
 
 def _shield_state(player, now=None):
-    """('on'|'off'|'unknown', end_ts|None) desde shield_endtime."""
-    end = (player or {}).get("shield_endtime")
-    if not end:
-        return "unknown", None
-    try:
-        dt = datetime.fromisoformat(str(end).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-    except (ValueError, OSError):
+    """('on'|'off'|'unknown', end_ts|None) desde shield_endtime.
+    'unknown' = ciudad no escaneada, nunca 'sin escudo'."""
+    dt = _parse_ts((player or {}).get("shield_endtime"))
+    if dt is None:
         return "unknown", None
     now = now or datetime.now(timezone.utc)
     return ("on" if dt > now else "off"), int(dt.timestamp())
@@ -5153,9 +5385,13 @@ class TkaOracle(commands.Cog):
                 status, _t(lang, "what_player", fid=fid), lang))
             return
         p = _player_from(data)
+        local = await asyncio.to_thread(_local_player, fid)
+        mapping = await asyncio.to_thread(_alliance_map) if local else {}
         embed = _jugador_embed(
             p, data, fid, lang, note=note,
-            stats_data=stats_data if _st_stats == 200 else None)
+            stats_data=stats_data if _st_stats == 200 else None,
+            local=local,
+            alliance_tag=_alliance_tag(local[3], mapping) if local else None)
         await self._send(interaction, embed)
         # La tarjeta de imagen del equipo (misma consulta, sin pedir
         # nada más): Oracle no la tiene, el TKA bot sí. Si no hay equipo
@@ -5224,9 +5460,14 @@ class TkaOracle(commands.Cog):
                              + ".")
             except Exception:
                 pass
+            reason = ("equipo de gobernador (oculto en el juego)"
+                      if _chief_gear_hidden(p)
+                      else "equipo de gobernador (no escaneado todavía)")
             await self._send(interaction, _error_embed(
                 _t(lang, "equipo_no_data_t"),
-                text + _retry_info_text(last_data, lang), lang))
+                text + _retry_info_text(last_data, lang) + "\n"
+                + _source_confidence_text(last_data, p, lang, [reason]),
+                lang))
             return
         try:
             png = await asyncio.to_thread(
@@ -5241,6 +5482,7 @@ class TkaOracle(commands.Cog):
                 _t(lang, "equipo_no_file"), lang))
             return
         caption = _t(lang, "equipo_caption", **_gear_caption_args(p, fid))
+        caption = f"{caption}\n{_source_confidence_text(last_data, p, lang)}"
         if note:
             caption = f"{caption}\n{note}"
         await self._send_file(interaction, png, f"equipo-{fid}.png", caption)
@@ -5494,11 +5736,21 @@ class TkaOracle(commands.Cog):
         _field(embed, "🔥 Horno", _furnace(p.get("furnace_level")))
         _field(embed, "🏰 Alianza", f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
         _field(embed, "🌍 Estado", p.get("kid", "—"))
+        missing = []
+        if _shield_state(p)[0] == "unknown":
+            missing.append("escudo (ciudad no escaneada, no significa sin escudo)")
+        if not alliance.get("abbr"):
+            missing.append("alianza (no escaneada o sin alianza; no se puede distinguir)")
+        if _coords(p) == _t("es", "coords_unavailable"):
+            missing.append("coordenadas (no escaneadas)")
+        local = await asyncio.to_thread(_local_player, fid)
+        mapping = await asyncio.to_thread(_alliance_map) if local else {}
+        _add_source_field(
+            embed, data, p, "es", missing or None, local,
+            _alliance_tag(local[3], mapping) if local else None)
         embed.add_field(
             name="⚠️ Ojo",
-            value="Es una foto del último escaneo, no un seguimiento en vivo. "
-                  "Si la ciudad no se ha escaneado, el escudo sale como desconocido, "
-                  "no como que no tenga escudo.",
+            value="Es una foto del último escaneo, no un seguimiento en vivo.",
             inline=False,
         )
         if note:
@@ -5714,23 +5966,39 @@ class TkaOracle(commands.Cog):
         # consultas van EN PARALELO (asyncio.gather): el limitador de
         # 1,1 s entre consultas sigue vigente, pero las respuestas HTTP se
         # solapan en vez de sumarse una tras otra.
-        async def _hive_line(member: dict) -> str:
+        async def _hive_line(member: dict):
+            """(línea, estado_escudo, hora_dato) para la cobertura."""
             fid = member.get("fid") or member.get("chief_id")
             coord, shield = "—", "sin datos"
+            state, stamp = "error", None
             if fid:
                 st, pdata = await self._get(f"/players/{fid}", {"include": "base"})
                 if st == 200 and isinstance(pdata, dict):
                     p = _player_from(pdata)
                     coord = _coords(p)
                     shield = _shield_text(p)
-            return (
+                    state = _shield_state(p)[0]
+                    if state == "unknown":
+                        state = "unscanned"
+                    stamp = _data_timestamp(pdata, p)
+            line = (
                 f"**{member.get('nick_name', '?')}** — {_power(_member_field(member, 'power', 'total_power', 'score'))} • {coord} • {shield}"
             )
+            return line, state, stamp
 
         top10 = sorted(roster, key=lambda x: _int0(_member_field(x, "power", "total_power", "score")), reverse=True)[:10]
-        lineas = await asyncio.gather(*(_hive_line(m) for m in top10))
+        rows = await asyncio.gather(*(_hive_line(m) for m in top10))
+        lineas = [r[0] for r in rows]
         if lineas:
-            embed.add_field(name="🔝 Top 10 (coordenadas y escudo)", value="\n".join(lineas), inline=False)
+            embed.add_field(name="🔝 Top 10 (coordenadas y escudo)", value="\n".join(lineas)[:1024], inline=False)
+            # Cobertura real de escudos (opción 4): confirmados, sin
+            # escudo confirmado y no escaneados por separado, con la
+            # hora del dato más viejo y más nuevo que la API publicó.
+            embed.add_field(
+                name="🛡️ Cobertura de escudos",
+                value=_hive_shield_coverage([(s, ts) for _l, s, ts in rows]),
+                inline=False)
+            _add_source_field(embed, data, None, "es")
         if not lineas:
             embed.add_field(
                 name="Sin roster todavía",
@@ -5800,7 +6068,11 @@ class TkaOracle(commands.Cog):
                     _t(lang, "arena_no_data_t"),
                     _t(lang, "arena_no_data_x",
                        name=p.get('nick_name', 'este jugador'), fid=fid)
-                    + _retry_info_text(last_data, lang),
+                    + _retry_info_text(last_data, lang) + "\n"
+                    + _source_confidence_text(
+                        last_data, p, lang,
+                        ["alineación de arena (no escaneada u oculta; "
+                         "no se puede distinguir)"]),
                     lang,
                 ))
                 return
@@ -5821,6 +6093,8 @@ class TkaOracle(commands.Cog):
                              kid=p.get("kid", "—"),
                              lab=_num(lab) if lab is not None else "—",
                              fid=p.get("fid", fid))
+                caption = (f"{caption}\n"
+                           f"{_source_confidence_text(last_data, p, lang)}")
                 if note:
                     caption = f"{caption}\n{note}"
                 await self._send_file(interaction, png, f"arena-{fid}.png",
@@ -5856,6 +6130,7 @@ class TkaOracle(commands.Cog):
             )
             if note:
                 embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
+            _add_source_field(embed, last_data, p, lang)
             embed.set_footer(text=_t(lang, "footer_card"))
             await self._send(interaction, embed)
         except Exception as exc:  # nunca dejar un defer sin respuesta
