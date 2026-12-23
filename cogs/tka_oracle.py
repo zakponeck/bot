@@ -670,7 +670,8 @@ HELP_BODY = {
         "• **/instalaciones** `estado` `filtro` — instalaciones vulnerables, dueño, buff y coordenadas\n"
         "• **/svs-historial** `estado` — historial SvS gratis: preparación, castillo, rivales y rey\n"
         "• **/api-uso** — saldo de consultas Whiteout Stats (no gasta cuota)\n"
-        "• **/settings-secrets** — menú grande (admins): avisos instalaciones, comparar desglose, foto alianza, salud, cuota, historial, watchlist/escudo, resumen, profunda, rankings 100, percentiles, SvS, vecinos y guía\n"
+        "• **/settings-secrets** — menú grande (admins): avisos instalaciones, comparar desglose, foto alianza, salud, cuota, historial, watchlist/escudo, resumen, profunda, rankings 100, percentiles, SvS, vecinos, nombre/horno, salud del bot y guía\n"
+        "• **/salud-bot** — privado (admins): servicio, memoria, errores, sync, cuota y registro 127\n"
         "• **/top** `estado` — top 10 de alianzas por poder\n"
         "• **/pulse** — resumen de tu estado y de la base del bot\n"
         "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
@@ -3743,6 +3744,8 @@ _SECRETS_PAGES = (
     ("percentiles", "📐 Percentiles jugador", "Composición y posición"),
     ("svs", "⚔️ Analítica SvS", "Historial gratuito analizado"),
     ("vecinos", "🗺️ Estados vecinos", "Salud y actividad cercanas"),
+    ("avisos", "🔔 Nombre y horno", "Cambios en TKA por DM/canal"),
+    ("saludbot", "🩺 Salud del bot", "Servicio, memoria, errores y cuota"),
 )
 _SECRETS_GUIDE = {
     "inicio": ("📖 Guía — Settings Secrets",
@@ -3759,6 +3762,12 @@ _SECRETS_GUIDE = {
                "• **Historial de poder**: guarda una foto al consultarlo y compara con la de hace ~7 días.\n"
                "• **Watchlist**: vigila nombre, estado, alianza, horno, poder y escudo.\n"
                "• **Resumen semanal**: tarjeta con lo medible de la semana.\n"
+               "• **Nombre y horno**: avisa cambios de nombre y subidas de horno "
+               "detectados en la base local tras el sync diario, por DM al dueño "
+               "o en el canal privado donde lo actives. Primera revisión siembra "
+               "la foto y no avisa.\n"
+               "• **Salud del bot**: /salud-bot privado (admins) con servicio, "
+               "memoria, errores recientes, última sync, cuota y registro.\n"
                "• **Alianza profunda**: manual con confirmación; mediana, concentración, "
                "hornos, rangos, escudos y desglose agregado de Whiteout Stats.\n"
                "• **Rankings 100**: tableros gratuitos hasta 100, con búsqueda.\n"
@@ -3802,6 +3811,12 @@ def _secrets_db():
                  "PRIMARY KEY (fid, ts))")
     conn.execute("CREATE TABLE IF NOT EXISTS tka_facility_seen "
                  "(fkey TEXT PRIMARY KEY, state TEXT, end_time INTEGER, seen_at REAL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_member_snapshot "
+                 "(fid INTEGER PRIMARY KEY, nickname TEXT, furnace_lv INTEGER, "
+                 "power INTEGER, alliance TEXT, seen_at REAL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_weekly_snapshot "
+                 "(ts REAL, fid INTEGER, nickname TEXT, furnace_lv INTEGER, "
+                 "power INTEGER, alliance TEXT, PRIMARY KEY (ts, fid))")
     return conn
 
 def _secrets_config_get(key, default=""):
@@ -4259,6 +4274,172 @@ def _weekly_local_counts(days=7):
         pass
     return out
 
+def _local_member_rows():
+    """{fid: (nickname, furnace_lv, power, alliance)} de la base local."""
+    try:
+        with closing(sqlite3.connect("db/users.sqlite", timeout=30.0)) as conn:
+            rows = conn.execute(
+                "SELECT fid, nickname, furnace_lv, power, alliance FROM users").fetchall()
+        return {int(fid): (str(name or fid), int(furn or 0), int(power or 0),
+                           str(alliance or "")) for fid, name, furn, power, alliance in rows}
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+
+def _member_change_lines(old, new):
+    """Cambios de nombre/horno entre fotos locales; [] si old es siembra."""
+    if not old:
+        return []
+    lines = []
+    for fid in sorted(set(old) & set(new)):
+        o_name, o_furn, _o_power, _o_all = old[fid]
+        n_name, n_furn, _n_power, _n_all = new[fid]
+        if o_name != n_name:
+            lines.append(f"✏️ **{o_name}** ahora es **{n_name}** (`{fid}`)")
+        if n_furn > o_furn:
+            lines.append(f"🔥 **{n_name}** subió horno {_furnace(o_furn)} → {_furnace(n_furn)} (`{fid}`)")
+    return lines
+
+def _member_snapshot_load():
+    try:
+        with closing(_secrets_db()) as conn:
+            rows = conn.execute(
+                "SELECT fid, nickname, furnace_lv, power, alliance "
+                "FROM tka_member_snapshot").fetchall()
+            conn.commit()
+        return {int(fid): (str(name or fid), int(furn or 0), int(power or 0),
+                           str(alliance or "")) for fid, name, furn, power, alliance in rows}
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+
+def _member_snapshot_save(rows):
+    try:
+        with closing(_secrets_db()) as conn:
+            conn.execute("DELETE FROM tka_member_snapshot")
+            conn.executemany(
+                "INSERT INTO tka_member_snapshot VALUES (?,?,?,?,?,?)",
+                [(fid, name, furn, power, alliance, time.time())
+                 for fid, (name, furn, power, alliance) in rows.items()])
+            conn.commit()
+    except sqlite3.Error:
+        pass
+
+def _weekly_snapshot_maybe_save(rows, now_ts=None):
+    """Guarda foto semanal si la última tiene 6+ días. Devuelve ts o None."""
+    now_ts = now_ts or time.time()
+    if not rows:
+        return None
+    try:
+        with closing(_secrets_db()) as conn:
+            last = conn.execute(
+                "SELECT MAX(ts) FROM tka_weekly_snapshot").fetchone()[0]
+            if last and now_ts - float(last) < 6 * 86400:
+                conn.commit()
+                return None
+            conn.executemany(
+                "INSERT OR REPLACE INTO tka_weekly_snapshot VALUES (?,?,?,?,?,?)",
+                [(now_ts, fid, name, furn, power, alliance)
+                 for fid, (name, furn, power, alliance) in rows.items()])
+            conn.execute("DELETE FROM tka_weekly_snapshot WHERE ts < ?",
+                         (now_ts - 35 * 86400,))
+            conn.commit()
+        return now_ts
+    except sqlite3.Error:
+        return None
+
+def _weekly_previous_snapshot(now_ts=None):
+    """Foto semanal de hace 6+ días más reciente: (ts, {fid: fila}) o (None, {})."""
+    now_ts = now_ts or time.time()
+    try:
+        with closing(_secrets_db()) as conn:
+            row = conn.execute(
+                "SELECT MAX(ts) FROM tka_weekly_snapshot WHERE ts <= ?",
+                (now_ts - 6 * 86400,)).fetchone()
+            ts = row[0] if row else None
+            if not ts:
+                conn.commit()
+                return None, {}
+            rows = conn.execute(
+                "SELECT fid, nickname, furnace_lv, power, alliance "
+                "FROM tka_weekly_snapshot WHERE ts=?", (ts,)).fetchall()
+            conn.commit()
+        return float(ts), {int(fid): (str(name or fid), int(furn or 0),
+                                      int(power or 0), str(alliance or ""))
+                           for fid, name, furn, power, alliance in rows}
+    except (sqlite3.Error, TypeError, ValueError):
+        return None, {}
+
+def _weekly_diff_lines(old, new):
+    """Altas/bajas, quién subió más y quién no creció, entre dos fotos."""
+    if not old or not new:
+        return []
+    altas = sorted(set(new) - set(old))
+    bajas = sorted(set(old) - set(new))
+    lines = [f"🟢 Altas: **{len(altas)}**" + (
+        " · " + ", ".join(new[f][0] for f in altas[:8]) if altas else ""),
+             f"🔴 Bajas: **{len(bajas)}**" + (
+        " · " + ", ".join(old[f][0] for f in bajas[:8]) if bajas else "")]
+    gains = sorted(((new[f][2] - old[f][2], f) for f in set(old) & set(new)),
+                   reverse=True)
+    top = [f"**{new[f][0]}** +{_power(gain)}" for gain, f in gains[:5] if gain > 0]
+    if top:
+        lines.append("📈 Subieron más: " + " · ".join(top))
+    stuck = [new[f][0] for gain, f in gains if gain <= 0][:8]
+    if stuck:
+        lines.append(f"⏸️ Sin crecer ({len([g for g, _ in gains if g <= 0])}): "
+                     + ", ".join(stuck))
+    return lines
+
+def _weekly_gift_counts(days=7):
+    """Códigos/canales de la semana desde giftcode.sqlite; {} si no está.
+
+    Solo lee: no toca la fuente de códigos ni el Concierge."""
+    out = {}
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        with closing(sqlite3.connect("db/giftcode.sqlite", timeout=30.0)) as conn:
+            out["codes"] = conn.execute(
+                "SELECT COUNT(*) FROM gift_codes WHERE date >= ?", (since,)).fetchone()[0]
+            rows = conn.execute(
+                "SELECT status, COUNT(*) FROM user_giftcodes "
+                "WHERE last_attempt_at >= ? GROUP BY status", (since,)).fetchall()
+        ok = {"SUCCESS", "RECEIVED", "SAME TYPE EXCHANGE"}
+        out["redeemed"] = sum(n for status, n in rows if status in ok)
+        out["failed"] = sum(n for status, n in rows if status not in ok)
+        out["fail_statuses"] = {str(s): int(n) for s, n in rows if s not in ok}
+    except sqlite3.Error:
+        pass
+    return out
+
+def _process_memory_mb():
+    try:
+        for line in open("/proc/self/status", encoding="utf-8"):
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+def _recent_error_count(hours=24):
+    """Errores recientes en log/*.log por marcas de tiempo; None si no hay log."""
+    import glob as _glob
+    cutoff = datetime.now() - timedelta(hours=hours)
+    total, seen = 0, False
+    for path in _glob.glob("log/*.log"):
+        try:
+            if datetime.fromtimestamp(os.path.getmtime(path)) < cutoff:
+                continue
+            seen = True
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*"
+                                 r"\b(ERROR|CRITICAL)\b", line)
+                    if m and datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S") >= cutoff:
+                        total += 1
+        except OSError:
+            continue
+    return total if seen else None
+
+
 class _SecretsModal(discord.ui.Modal):
     """Modal genérico del menú: campos de texto y handler del cog."""
     def __init__(self, cog, owner_id, title, fields, handler):
@@ -4326,6 +4507,9 @@ class SettingsSecretsView(discord.ui.View):
             "percentiles": [("📐 Ver percentiles", "pct_modal", primary), back],
             "svs": [("⚔️ Analizar historial", "svs_now", primary), back],
             "vecinos": [("🗺️ Ver vecinos", "vecinos_modal", primary), back],
+            "avisos": [("🔔 Avisos DM/canal", "member_toggle", primary),
+                       ("🔄 Revisar ahora", "member_check", secondary), back],
+            "saludbot": [("🩺 Ver salud", "saludbot_now", primary), back],
         }.get(page, [back])
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -4448,6 +4632,7 @@ class TkaOracle(commands.Cog):
         # borra la DB entera, así que ahí se pierde igual (como todo).
         self._user_lang: dict[int, str] = {}
         self._langs_loaded = False
+        self._started_at = time.time()
         self._load_user_langs_once()
         try:
             asyncio.get_running_loop()
@@ -6074,6 +6259,22 @@ class TkaOracle(commands.Cog):
                          "Salud, actividad, poder y concentración de los estados "
                          "cercanos al que pidas, para comparar sin revivir faceoff. "
                          "Datos gratuitos de Whiteout Stats.")
+        if page == "avisos":
+            embed = _card("🔔 Avisos de nombre y horno — TKA")
+            embed.description = ("Detecta cambios de nombre y subidas de horno en la "
+                                 "base local después del sync diario (sin gastar cuota API). "
+                                 "Destino: DM al dueño del bot; si activas aquí en un canal "
+                                 "privado, también avisa en ese canal. La primera revisión "
+                                 "solo siembra la foto y no avisa.")
+            _field(embed, "Avisos", "✅ activados" if cfg("member_alerts") else "⏸️ apagados")
+            _field(embed, "Canal extra", f"<#{_secrets_config_get('alert_channel_id')}>" if _secrets_config_get("alert_channel_id") else "solo DM")
+            return embed
+        if page == "saludbot":
+            embed = _card("🩺 Salud del bot")
+            embed.description = ("Comando privado **/salud-bot** (admins, efímero): servicio "
+                                 "y tiempo activo, memoria, errores recientes, última sync, "
+                                 "cuota API y registro de miembros. Pulsa Ver salud para verlo aquí.")
+            return embed
         if page == "resumen":
             embed = _card("🗓️ Resumen semanal TKA")
             embed.description = "Tarjeta con lo medible: miembros, poder local, cambios de nombre, salud del estado, instalaciones vulnerables y cuota."
@@ -6089,6 +6290,7 @@ class TkaOracle(commands.Cog):
         _field(embed, "Avisos watchlist", "✅" if cfg("watch_alerts") else "⏸️")
         _field(embed, "Alerta cuota", "✅" if cfg("api_alerts") else "⏸️")
         _field(embed, "Resumen semanal", "✅" if cfg("weekly_alerts") else "⏸️")
+        _field(embed, "Nombre y horno", "✅" if cfg("member_alerts") else "⏸️")
         return embed
 
     async def _secrets_show(self, interaction, page):
@@ -6143,6 +6345,20 @@ class TkaOracle(commands.Cog):
             return
         if action == "cuota_toggle":
             await self._toggle_alert(interaction, "api_alerts", "Alerta de cuota", "cuota")
+            return
+        if action == "member_toggle":
+            await self._toggle_alert(interaction, "member_alerts", "Avisos de nombre y horno", "avisos")
+            return
+        if action == "member_check":
+            await interaction.response.defer()
+            lines = await self._check_member_changes(force=True)
+            embed = await self._secrets_embed("avisos")
+            embed.add_field(name="🔄 Revisión", value="\n".join(lines)[:1000] if lines else "Sin cambios nuevos (o foto sembrada).", inline=False)
+            await self._secrets_reply(interaction, embed, "avisos")
+            return
+        if action == "saludbot_now":
+            await interaction.response.defer()
+            await self._secrets_reply(interaction, await self._bot_health_embed(), "saludbot")
             return
         if action == "resumen_toggle":
             await self._toggle_alert(interaction, "weekly_alerts", "Resumen semanal", "resumen")
@@ -6578,6 +6794,28 @@ class TkaOracle(commands.Cog):
             embed.add_field(name="Alianzas", value="\n".join(
                 f"**[{tag}]** {n} · {_power(total)}" for tag, n, total, _a, _f in rows),
                 inline=False)
+        current = await asyncio.to_thread(_local_member_rows)
+        _prev_ts, previous = await asyncio.to_thread(_weekly_previous_snapshot)
+        diff = _weekly_diff_lines(previous, current)
+        if diff:
+            embed.add_field(name="👥 Semana vs foto anterior", value="\n".join(diff)[:1000], inline=False)
+        else:
+            embed.add_field(name="👥 Semana vs foto anterior",
+                            value="📸 Foto guardada; altas/bajas y crecimiento saldrán al comparar en ~7 días.",
+                            inline=False)
+        await asyncio.to_thread(_weekly_snapshot_maybe_save, current)
+        gifts = await asyncio.to_thread(_weekly_gift_counts)
+        if gifts:
+            fail_txt = ""
+            if gifts.get("fail_statuses"):
+                fail_txt = " (" + ", ".join(
+                    f"{k}: {v}" for k, v in sorted(gifts["fail_statuses"].items())) + ")"
+            embed.add_field(
+                name="🎁 Códigos 7d",
+                value=(f"Códigos nuevos: **{_num(gifts.get('codes'))}** · "
+                       f"canjes OK: **{_num(gifts.get('redeemed'))}** · "
+                       f"fallos: **{_num(gifts.get('failed'))}**{fail_txt}"),
+                inline=False)
         status, data = await self._get(f"/states/{DEFAULT_KID}")
         if status == 200 and isinstance(data, dict):
             _state_health_fields(embed, data.get("state", data), meta=data)
@@ -6594,6 +6832,88 @@ class TkaOracle(commands.Cog):
         embed.add_field(name="ℹ️", value="Solo lo medible gratis; puntos de eventos "
                         "SvS/Officer/King/Armament/Brothers no están en la API gratuita.",
                         inline=False)
+        return embed
+
+
+    async def _check_member_changes(self, force=False):
+        """Nombre/horno desde la base local tras el sync. Sin cuota API.
+
+        Primera revisión siembra la foto y no avisa. Brandon ordenó estos
+        avisos por DM al dueño; el canal extra solo si activa member_alerts
+        en Settings Secrets en un canal privado."""
+        current = await asyncio.to_thread(_local_member_rows)
+        if not current:
+            return []
+        old = await asyncio.to_thread(_member_snapshot_load)
+        lines = _member_change_lines(old, current)
+        await asyncio.to_thread(_member_snapshot_save, current)
+        await asyncio.to_thread(_weekly_snapshot_maybe_save, current)
+        return lines
+
+    async def _send_owner_dm(self, title, lines):
+        if not lines:
+            return False
+        owner_id = getattr(self.bot, "owner_id", None)
+        if not owner_id:
+            try:
+                owner_id = (await self.bot.application_info()).owner.id
+            except Exception:
+                owner_id = None
+        if not owner_id:
+            return False
+        embed = _card(title)
+        embed.description = "\n".join(lines)[:4000]
+        return await self._send_owner_dm_embed(embed)
+
+    async def _send_owner_dm_embed(self, embed):
+        owner_id = getattr(self.bot, "owner_id", None)
+        if not owner_id:
+            try:
+                owner_id = (await self.bot.application_info()).owner.id
+            except Exception:
+                owner_id = None
+        if not owner_id:
+            return False
+        try:
+            user = self.bot.get_user(int(owner_id)) or await self.bot.fetch_user(int(owner_id))
+            await user.send(embed=_sanitize_embed(embed))
+            return True
+        except Exception as exc:
+            logger.warning("DM al dueño: no se pudo enviar: %s", exc)
+            return False
+
+    async def _bot_health_embed(self):
+        embed = _card("🩺 Salud de TKA bot")
+        uptime_s = max(0, int(time.time() - getattr(self, "_started_at", time.time())))
+        days, rem = divmod(uptime_s, 86400)
+        hours, mins = divmod(rem, 3600)[0], divmod(rem, 3600)[1] // 60
+        _field(embed, "Servicio", "✅ activo (este proceso)")
+        _field(embed, "Tiempo activo", f"{days}d {hours}h {mins}m" if days else f"{hours}h {mins}m")
+        mem = await asyncio.to_thread(_process_memory_mb)
+        _field(embed, "Memoria", f"{mem} MB" if mem is not None else "—")
+        errors = await asyncio.to_thread(_recent_error_count, 24)
+        _field(embed, "Errores 24 h", errors if errors is not None else "sin log local")
+        try:
+            sync = await asyncio.to_thread(
+                alliance_api_sync.load_settings, "enabled", "last_run", "interval")
+            last = sync.get("last_run") or {}
+            last_txt = str(last.get("finished_at") or last.get("started_at") or last)[:80] if last else "—"
+            _field(embed, "Sync diario", f"{'✅' if sync.get('enabled') else '⏸️'} cada {sync.get('interval')} h · último: {last_txt}")
+        except Exception:
+            _field(embed, "Sync diario", "—")
+        members = await asyncio.to_thread(_local_member_rows)
+        _field(embed, "Registro miembros", f"{len(members)} (esperado 127)")
+        status, data = await self._get("/usage", no_cache=True)
+        if status == 200 and isinstance(data, dict):
+            daily = data.get("daily") or {}
+            minute = data.get("minute") or {}
+            _field(embed, "Cuota API hoy", f"{_num(daily.get('remaining'))} de {_num(daily.get('limit'))} restantes")
+            if minute:
+                _field(embed, "Cuota por minuto", f"{_num(minute.get('remaining'))} de {_num(minute.get('limit'))}")
+        else:
+            _field(embed, "Cuota API hoy", "no disponible (sin llave o API caída)")
+        embed.add_field(name="ℹ️", value="Privado/efímero. Consultar cuota no gasta cuota. "
+                        "Errores = líneas ERROR/CRITICAL en log local de 24 h.", inline=False)
         return embed
 
     async def _alert_channel(self):
@@ -6640,10 +6960,15 @@ class TkaOracle(commands.Cog):
                     await self._send_alert("📊 Cuota API baja", [
                         f"Quedan **{_num(daily.get('remaining'))}** de {_num(daily.get('limit'))} "
                         "consultas hoy. ORA TKA comparte el saldo si usa la misma cuenta."])
-            if _secrets_config_get("weekly_alerts", "0") == "1":
-                now = datetime.now(timezone.utc)
-                week = now.strftime("%G-W%V")
-                if (now.weekday() == 0 and now.hour >= 14
+            now = datetime.now(timezone.utc)
+            week = now.strftime("%G-W%V")
+            if now.weekday() == 0 and now.hour >= 14:
+                # Lunes ~08:00 CST: DM al dueño (orden de Brandon) y, solo si
+                # activó weekly_alerts en un canal, también en ese canal.
+                if _secrets_config_get("last_weekly_dm_week") != week:
+                    await asyncio.to_thread(_secrets_config_set, "last_weekly_dm_week", week)
+                    await self._send_owner_dm_embed(await self._weekly_embed())
+                if (_secrets_config_get("weekly_alerts", "0") == "1"
                         and _secrets_config_get("last_weekly_week") != week):
                     await asyncio.to_thread(_secrets_config_set, "last_weekly_week", week)
                     channel = await self._alert_channel()
@@ -6658,6 +6983,11 @@ class TkaOracle(commands.Cog):
             if _secrets_config_get("watch_alerts", "0") == "1":
                 lines = await self._check_watchlist()
                 await self._send_alert("👀 Watchlist — cambios", lines)
+            member_lines = await self._check_member_changes()
+            if member_lines:
+                await self._send_owner_dm("🔔 TKA — nombre y horno", member_lines)
+                if _secrets_config_get("member_alerts", "0") == "1":
+                    await self._send_alert("🔔 TKA — nombre y horno", member_lines)
         except Exception:
             logger.exception("Settings Secrets: loop watchlist falló")
 
@@ -6700,6 +7030,19 @@ class TkaOracle(commands.Cog):
 
 
     # -- /tka-oracle (ayuda) --
+
+    @app_commands.command(name="salud-bot",
+                          description="Privado (admins): servicio, memoria, errores, sync, cuota y registro.")
+    @_always_reply(timeout=60)
+    async def salud_bot(self, interaction: discord.Interaction):
+        if not self._secrets_allowed(interaction):
+            await interaction.response.send_message(embed=_error_embed(
+                "Solo administradores", "/salud-bot es solo para administradores."),
+                ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        await interaction.followup.send(
+            embed=_sanitize_embed(await self._bot_health_embed()), ephemeral=True)
 
     @app_commands.command(name="tka-oracle", description="Ayuda: qué hace el módulo TKA Oracle y sus comandos.")
     @_always_reply
