@@ -3579,6 +3579,150 @@ def _power_breakdown_lines(data) -> list:
         lines.append(f"{label}: **{_power(item.get('value'))}**{suffix}")
     return lines
 
+
+def _alliance_dict(player: dict) -> dict:
+    """Alianza como dict o {}: la API a veces manda texto/lista/null
+    (jugador sin alianza escaneada) y alliance.get() rompía la tarjeta."""
+    alliance = player.get("alliance") if isinstance(player, dict) else None
+    return alliance if isinstance(alliance, dict) else {}
+
+
+def _vip_text(value) -> str:
+    """VIP como texto: número, texto, o dict {level/vip_level/value}."""
+    if isinstance(value, dict):
+        value = _ci_get(value, "level", "vip_level", "value", "vip")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "—"
+    return str(value).strip()
+
+
+def _troops_lines(raw) -> list:
+    """Líneas de tropas en cualquier forma plausible de la API.
+
+    Whiteout Stats puede mandar troops como LISTA de filas
+    [{type/name, tier, fire_crystal, count}] o como dict por tipo
+    {infantry: {tier, fire_crystal}}. /jugador asumía dict y llamaba
+    .items(): con lista (forma que _troop_total ya aceptaba para el
+    simulador) la tarjeta entera caía en "No se pudo armar la tarjeta"
+    aunque /find (solo base) sí respondía. Nunca se inventa un dato:
+    cada línea lleva solo lo que la fila trae."""
+    rows = []
+    if isinstance(raw, dict):
+        rows = [(str(name), info) for name, info in raw.items()]
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict):
+                name = _ci_get(item, "type", "name", "troop", "key")
+                rows.append((str(name) if name else "Tropas", item))
+            elif isinstance(item, (int, float)) and not isinstance(item, bool):
+                rows.append(("Tropas", {"count": item}))
+    elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        rows = [("Tropas", {"count": raw})]
+    lines = []
+    for name, info in rows:
+        if isinstance(info, (int, float)) and not isinstance(info, bool):
+            lines.append(f"{name}: {_num(info)}")
+            continue
+        if not isinstance(info, dict):
+            continue
+        bits = []
+        tier = _ci_get(info, "tier", "level")
+        if tier is not None and str(tier).strip():
+            bits.append(f"T{tier}")
+        fc = _ci_get(info, "fire_crystal", "fc", "fire_crystal_level")
+        if fc is not None and str(fc).strip():
+            bits.append(f"FC{fc}")
+        count = _ci_get(info, "count", "amount", "number", "total", "troops")
+        if isinstance(count, (int, float)) and not isinstance(count, bool):
+            bits.append(_num(count))
+        lines.append(f"{name}: {' '.join(bits)}" if bits else name)
+    return lines
+
+
+def _jugador_embed(p, data, fid, lang="es", note=None, stats_data=None):
+    """Tarjeta de /jugador (función pura, testeable sin Discord).
+
+    Robusta ante formas no documentadas de Whiteout Stats: alliance,
+    ranks o troops que no sean dict, avatar no-http, vip dict, equipo
+    oculto. Una sección rara se omite o sale "—"; nunca tumba la
+    tarjeta completa (caso 23 dic 2026: /find OK con solo base,
+    /jugador caía al armar ranks/troops/equipo)."""
+    if not isinstance(p, dict):
+        p = {}
+    if not isinstance(data, dict):
+        data = {}
+    alliance = _alliance_dict(p)
+    embed = _card(
+        f"{p.get('nick_name') or 'Jugador'}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
+        lang=lang,
+    )
+    avatar = p.get("avatar_url")
+    if isinstance(avatar, str) and avatar.startswith(("http://", "https://")):
+        embed.set_thumbnail(url=avatar)
+    _field(embed, _t(lang, "f_power"), _power(p.get("power")))
+    _field(embed, _t(lang, "f_furnace"), _furnace(p.get("furnace_level")))
+    _field(embed, _t(lang, "f_kills"), _num(p.get("kills")))
+    _field(embed, _t(lang, "f_vip"), _vip_text(p.get("vip")))
+    _field(embed, _t(lang, "f_alliance"),
+           f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
+    office = _player_office(p)
+    if office:
+        _field(embed, _t(lang, "f_office"), office)
+    _field(embed, _t(lang, "f_coords"), _coords(p, lang))
+    if p.get("shield_endtime"):
+        _field(embed, _t(lang, "f_shield"), _shield_text(p, lang))
+    ranks = p.get("ranks") if isinstance(p.get("ranks"), dict) else {}
+    if ranks:
+        _field(embed, _t(lang, "f_rank_power"), _rank_field(ranks, "power_rank", "power"))
+        _field(embed, _t(lang, "f_rank_kills"), _rank_field(ranks, "kills_rank", "kills"))
+        _field(embed, _t(lang, "f_rank_furnace"), _rank_field(ranks, "furnace_rank", "furnace"))
+        lab = _labyrinth_score(p, data)
+        lab_rank = _rank_field(ranks, "labyrinth_rank")
+        if lab is not None or lab_rank != "—":
+            value = _num(lab) if lab is not None else "—"
+            if lab_rank != "—":
+                value = f"{value} · {lab_rank}"
+            _field(embed, _t(lang, "f_labyrinth"), value)
+        migrant = _ci_get(ranks, "migrant_score", "transfer_score")
+        migrant_rank = _rank_field(ranks, "migrant_rank")
+        if migrant is not None or migrant_rank != "—":
+            value = _num(migrant) if isinstance(migrant, (int, float)) else "—"
+            if migrant_rank != "—":
+                value = f"{value} · {migrant_rank}"
+            _field(embed, _t(lang, "f_transfer"), value)
+        other = _other_rank_lines(ranks)
+        if other:
+            embed.add_field(name=_t(lang, "f_other_ranks"),
+                            value="\n".join(other[:5])[:1024], inline=False)
+    troops = _troops_lines(p.get("troops"))
+    if troops:
+        embed.add_field(name=_t(lang, "f_troops"),
+                        value="\n".join(troops)[:1024], inline=False)
+    try:
+        gear_text = _chief_gear_text(p, lang)
+    except Exception:
+        gear_text = None
+    embed.add_field(
+        name=_t(lang, "f_chief"),
+        value=(gear_text[:1024] if gear_text else _t(lang, "gear_unavailable")),
+        inline=False,
+    )
+    try:
+        breakdown = _power_breakdown_lines(stats_data)
+    except Exception:
+        breakdown = []
+    if breakdown:
+        embed.add_field(name="⚡ Desglose de poder",
+                        value="\n".join(breakdown)[:1024], inline=False)
+    embed.add_field(name=_t(lang, "f_fid"),
+                    value=f"`{p.get('fid', fid)}`", inline=False)
+    if note:
+        embed.add_field(name=_t(lang, "f_dup"),
+                        value=str(note)[:1024], inline=False)
+    embed.set_footer(text=_t(lang, "footer_card"))
+    return embed
+
+
 def _pct(part, whole) -> str:
     """Porcentaje legible; '' si no se puede calcular sin inventar."""
     try:
@@ -5009,69 +5153,9 @@ class TkaOracle(commands.Cog):
                 status, _t(lang, "what_player", fid=fid), lang))
             return
         p = _player_from(data)
-        alliance = p.get("alliance") or {}
-        embed = _card(
-            f"{p.get('nick_name', 'Jugador')}  •  {_t(lang, 'state_label')} {p.get('kid', '—')}",
-            lang=lang,
-        )
-        if p.get("avatar_url"):
-            embed.set_thumbnail(url=p["avatar_url"])
-        _field(embed, _t(lang, "f_power"), _power(p.get("power")))
-        _field(embed, _t(lang, "f_furnace"), _furnace(p.get("furnace_level")))
-        _field(embed, _t(lang, "f_kills"), _num(p.get("kills")))
-        _field(embed, _t(lang, "f_vip"), p.get("vip", "—"))
-        _field(embed, _t(lang, "f_alliance"), f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}".strip())
-        office = _player_office(p)
-        if office:
-            _field(embed, _t(lang, "f_office"), office)
-        _field(embed, _t(lang, "f_coords"), _coords(p, lang))
-        if p.get("shield_endtime"):
-            _field(embed, _t(lang, "f_shield"), _shield_text(p, lang))
-        ranks = p.get("ranks") or {}
-        if ranks:
-            # Antes se mostraba ranks["power"] (el valor del poder) como
-            # si fuera la posición; la posición es power_rank (#225).
-            _field(embed, _t(lang, "f_rank_power"), _rank_field(ranks, "power_rank", "power"))
-            _field(embed, _t(lang, "f_rank_kills"), _rank_field(ranks, "kills_rank", "kills"))
-            _field(embed, _t(lang, "f_rank_furnace"), _rank_field(ranks, "furnace_rank", "furnace"))
-            lab = _labyrinth_score(p, data)
-            lab_rank = _rank_field(ranks, "labyrinth_rank")
-            if lab is not None or lab_rank != "—":
-                value = _num(lab) if lab is not None else "—"
-                if lab_rank != "—":
-                    value = f"{value} · {lab_rank}"
-                _field(embed, _t(lang, "f_labyrinth"), value)
-            migrant = _ci_get(ranks, "migrant_score", "transfer_score")
-            migrant_rank = _rank_field(ranks, "migrant_rank")
-            if migrant is not None or migrant_rank != "—":
-                value = _num(migrant) if isinstance(migrant, (int, float)) else "—"
-                if migrant_rank != "—":
-                    value = f"{value} · {migrant_rank}"
-                _field(embed, _t(lang, "f_transfer"), value)
-            other = _other_rank_lines(ranks)
-            if other:
-                embed.add_field(name=_t(lang, "f_other_ranks"), value="\n".join(other[:5])[:1024], inline=False)
-        troops = p.get("troops") or {}
-        if troops:
-            partes = []
-            for nombre, info in troops.items():
-                if isinstance(info, dict):
-                    partes.append(f"{nombre}: T{info.get('tier', '?')} FC{info.get('fire_crystal', '?')}")
-            if partes:
-                embed.add_field(name=_t(lang, "f_troops"), value="\n".join(partes)[:1024], inline=False)
-        gear_text = _chief_gear_text(p, lang)
-        embed.add_field(
-            name=_t(lang, "f_chief"),
-            value=(gear_text[:1024] if gear_text else _t(lang, "gear_unavailable")),
-            inline=False,
-        )
-        breakdown = _power_breakdown_lines(stats_data if _st_stats == 200 else None)
-        if breakdown:
-            embed.add_field(name="⚡ Desglose de poder", value="\n".join(breakdown)[:1024], inline=False)
-        embed.add_field(name=_t(lang, "f_fid"), value=f"`{p.get('fid', fid)}`", inline=False)
-        if note:
-            embed.add_field(name=_t(lang, "f_dup"), value=str(note)[:1024], inline=False)
-        embed.set_footer(text=_t(lang, "footer_card"))
+        embed = _jugador_embed(
+            p, data, fid, lang, note=note,
+            stats_data=stats_data if _st_stats == 200 else None)
         await self._send(interaction, embed)
         # La tarjeta de imagen del equipo (misma consulta, sin pedir
         # nada más): Oracle no la tiene, el TKA bot sí. Si no hay equipo
@@ -5400,10 +5484,11 @@ class TkaOracle(commands.Cog):
             await self._send(interaction, self._api_error(status, f"el jugador `{fid}`"))
             return
         p = _player_from(data)
-        alliance = p.get("alliance") or {}
-        embed = _card(f"{p.get('nick_name', 'Jugador')}  •  {_coords(p)}")
-        if p.get("avatar_url"):
-            embed.set_thumbnail(url=p["avatar_url"])
+        alliance = _alliance_dict(p)
+        embed = _card(f"{p.get('nick_name') or 'Jugador'}  •  {_coords(p)}")
+        avatar = p.get("avatar_url")
+        if isinstance(avatar, str) and avatar.startswith(("http://", "https://")):
+            embed.set_thumbnail(url=avatar)
         _field(embed, "📍 Coordenadas", _coords(p))
         _field(embed, "🛡️ Escudo", _shield_text(p))
         _field(embed, "🔥 Horno", _furnace(p.get("furnace_level")))
