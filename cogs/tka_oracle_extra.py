@@ -190,7 +190,7 @@ class TkaOracleExtra(commands.Cog):
         p = data.get("player") if isinstance(data, dict) else None
         return fid, (p if isinstance(p, dict) else data)
 
-    @app_commands.command(name="codigos", description="Ultimos codigos de regalo registrados por TKA bot (local).")
+    @app_commands.command(name="codigos", description="Códigos de regalo recientes registrados por TKA bot.")
     async def codigos(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         rows = await asyncio.to_thread(_local_codes)

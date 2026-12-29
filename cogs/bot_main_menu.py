@@ -1104,7 +1104,7 @@ class AllianceHubView(discord.ui.View):
 
 class SelfRegistrationView(discord.ui.View):
     """Unified Self-Registration menu. Surfaces global state + lets the admin
-    toggle the `/register` slash command and tweak how ID channels behave
+    toggle the `/alianza registrar` slash command and tweak how ID channels behave
     (startup scan, scan limit, auto-delete timer)."""
 
     DEFAULT_SETTINGS = {
@@ -1169,7 +1169,7 @@ class SelfRegistrationView(discord.ui.View):
                 f"**Slash Command**\n"
                 f"{theme.upperDivider}\n"
                 f"{register_status}\n"
-                f"└ Players run `/register <id> <alliance>` to add themselves\n"
+                f"└ Players run `/alianza registrar <id> <alianza>` to add themselves\n"
                 f"└ Doesn't require the bot to read messages in any channel\n"
                 f"{theme.lowerDivider}\n\n"
                 f"**ID Channel Behavior** _(applies to all configured ID channels)_\n"

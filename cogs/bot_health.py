@@ -1559,7 +1559,7 @@ class BotHealth(commands.Cog):
             title=f"{theme.verifiedIcon} Restart Complete",
             description=(
                 f"The bot is back online. Took **{int(elapsed)}s**.\n\n"
-                f"_Run `/settings` to continue managing the bot._"
+                f"_Run `/alianza ajustes` to continue managing the bot._"
             ),
             color=theme.emColor3,
         )

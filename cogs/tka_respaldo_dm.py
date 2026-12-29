@@ -215,7 +215,7 @@ class TkaRespaldoDM(commands.Cog):
                 f"({reason}). El próximo sale en ~{interval} h. "
                 "Para cambiar el intervalo: `/respaldo-dm-intervalo` "
                 "(48 = 2 días, 168 = 7 días). "
-                "Este ZIP se restaura con `/restaurar`."
+                "Este ZIP se restaura con `/admin restaurar`."
             )
         except Exception as e:
             # El ZIP ya llegó; la nota es solo informativa.
@@ -363,7 +363,7 @@ class TkaRespaldoDM(commands.Cog):
         if not self._has_data():
             await interaction.followup.send(
                 "La base está vacía (0 alianzas), así que no mando respaldo. "
-                "Restaura primero con `/restaurar`.",
+                "Restaura primero con `/admin restaurar`.",
                 ephemeral=True,
             )
             return

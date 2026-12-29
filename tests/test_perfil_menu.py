@@ -5,7 +5,8 @@ import sqlite3
 from PIL import Image
 
 from cogs.tka_oracle import (
-    PLAYER_MENU_PAGES, _PlayerMenuView, _avatar_candidates, _valid_avatar_bytes,
+    PLAYER_MENU_PAGES, TkaOracle, _PlayerMenuView, _avatar_candidates,
+    _normalize_avatar_bytes, _valid_avatar_bytes,
     _progression_rows, _redemption_summary,
     render_island_card, render_location_card,
     render_overview_card, render_redemptions_card)
@@ -143,3 +144,37 @@ def test_avatar_foto_grande_no_se_rechaza():
     img.save(buf, "PNG")
     assert len(buf.getvalue()) > 2_000_000
     assert _valid_avatar_bytes(buf.getvalue()) is True
+
+def test_avatar_normaliza_grande_para_arena():
+    # WahNah: /jugador sí (miniatura Discord), /arena salía W.
+    # La foto bajada en servidor se reduce, no se rechaza.
+    img = Image.new("RGB", (2400, 2400), (200, 80, 40))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    out = _normalize_avatar_bytes(buf.getvalue())
+    assert out
+    pic = Image.open(io.BytesIO(out))
+    assert max(pic.size) == 512
+    assert _normalize_avatar_bytes(b"<html>no</html>") is None
+
+
+def test_avatar_respaldo_base_fresco_si_arena_sin_foto():
+    import asyncio
+    cog = TkaOracle.__new__(TkaOracle)
+    cog._stored_avatar_url = lambda fid: None
+
+    async def fake_get(path, params=None, no_cache=False):
+        assert path == "/players/343242492"
+        assert params == {"include": "base"} and no_cache is True
+        return 200, {"player": {
+            "avatar_url": "https://cdn.example.com/wahnah.png"}}
+
+    async def fake_fetch(url):
+        return b"foto-real" if url.endswith("wahnah.png") else None
+
+    cog._get = fake_get
+    cog._fetch_avatar_bytes = fake_fetch
+    out = asyncio.run(cog._player_avatar_bytes(
+        {"nick_name": "WahNah", "kid": 2087,
+         "alliance": {"abbr": "TKA"}}, {}, 343242492))
+    assert out == b"foto-real"

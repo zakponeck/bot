@@ -6,7 +6,7 @@ Oracle (Oracle es cerrado y no publica su código): solo se consultan los
 mismos datos públicos que cualquier bot puede consultar con una llave.
 
 La llave de Whiteout Stats NO está en este archivo. Se reutiliza la llave
-que Brandon ya configuró en /settings -> Player Sync -> API Key, con el
+que Brandon ya configuró en /alianza ajustes -> Player Sync -> API Key, con el
 loader de cogs/alliance_api_sync.py (load_connection). Si esa llave no está,
 se usa la variable de entorno WOS_STATS_KEY. Nunca se registra ni se muestra
 el valor de la llave.
@@ -78,7 +78,7 @@ I18N = {
         "footer_namewatch": "TKA BOT • Historial del bot (Player Sync) • El nombre actual es de Whiteout Stats",
         "footer_simular": "TKA BOT • ESTIMACIÓN, no es un resultado garantizado • Datos de Whiteout Stats • Oracle estima igual: con datos escaneados, no con el motor del juego",
         "err_no_key_t": "Falta la llave de la API",
-        "err_no_key_x": "No hay una llave de Whiteout Stats configurada.\n\nPonla en **/settings → Player Sync → API Key** (es la misma llave que usa el sync diario), o como variable de entorno `WOS_STATS_KEY` en Render. Sin llave no puedo consultar jugadores, alianzas ni estados.",
+        "err_no_key_x": "No hay una llave de Whiteout Stats configurada.\n\nPonla en **/alianza ajustes → Player Sync → API Key** (es la misma llave que usa el sync diario), o como variable de entorno `WOS_STATS_KEY` en Render. Sin llave no puedo consultar jugadores, alianzas ni estados.",
         "err_rate_t": "Límite de consultas alcanzado",
         "err_rate_x": "Whiteout Stats me dijo que esperemos un poco (demasiadas consultas). Inténtalo de nuevo en un minuto. Los datos quedan en caché 10 minutos, así que la próxima consulta igual puede salir de ahí.",
         "err_service_t": "Whiteout Stats no responde",
@@ -91,7 +91,7 @@ I18N = {
         "err_timeout_x": "La consulta pasó de 30 segundos y la cancelé para no dejarte esperando. Inténtalo de nuevo en un minuto.",
         "err_not_found_t": "No lo encontré",
         "err_key_t": "La llave no fue aceptada",
-        "err_key_x": "Whiteout Stats rechazó la llave guardada en Player Sync. Revísala en **/settings → Player Sync → API Key** y vuelve a guardarla.",
+        "err_key_x": "Whiteout Stats rechazó la llave guardada en Player Sync. Revísala en **/alianza ajustes → Player Sync → API Key** y vuelve a guardarla.",
         "err_404_x": "No hay datos de {what} en Whiteout Stats. Revisa que el nombre, el FID, el estado o el tag de la alianza estén bien escritos. El tag de la alianza distingue mayúsculas y minúsculas.",
         "err_202_t": "Jugador nuevo, todavía no hay datos",
         "err_202_x": "Whiteout Stats todavía está buscando a ese jugador por primera vez. Inténtalo de nuevo en unos minutos.",
@@ -100,7 +100,7 @@ I18N = {
         "resolve_not_found": "No encontré a **{name}** en la base del bot (TKA, ZUO y tka). Whiteout Stats no tiene búsqueda por nombre, solo por FID. Pásame su FID (el número que sale debajo de su foto en el juego) y te lo busco directo.",
         "resolve_several": "Hay varios jugadores con ese nombre en la base del bot. Usa el FID exacto:\n{lista}",
         "dup_note": "Hay **{total} jugadores** llamados **{name}**; te muestro el de {label} (FID `{fid}`).",
-        "dup_other": "• El otro: {label} — para verlo usa `/jugador {fid}`.",
+        "dup_other": "• El otro: {label} — para verlo usa `/jugador tarjeta {fid}`.",
         "shield_no_data": "Sin datos de escudo (no se ha escaneado esa ciudad)",
         "shield_on": "🛡️ Con escudo hasta <t:{ts}:R>",
         "shield_off": "🔓 Sin escudo (escudo vencido)",
@@ -167,7 +167,7 @@ I18N = {
         "tophornos_title": "Top hornos — base del bot",
         "tophornos_list": "🔝 Top {n} por horno",
         "tophornos_empty_t": "Sin miembros cargados",
-        "tophornos_empty_x": "Todavía no hay miembros cargados en la base del bot. Falta importar con Player Sync (/settings → Player Sync): cuando el sync cargue los miembros, este ranking saldrá de ahí.",
+        "tophornos_empty_x": "Todavía no hay miembros cargados en la base del bot. Falta importar con Player Sync (/alianza ajustes → Player Sync): cuando el sync cargue los miembros, este ranking saldrá de ahí.",
         "tophornos_note": "De la base local del bot (Player Sync), no de Whiteout Stats. El ranking solo por poder es /leaderboard.",
         "prep_battle_f": "⏳ Próxima batalla SvS",
         "prep_rival_line": "🆚 Rival: Estado {kid}",
@@ -233,7 +233,7 @@ I18N = {
         "footer_namewatch": "TKA BOT • Bot history (Player Sync) • Current name is from Whiteout Stats",
         "footer_simular": "TKA BOT • ESTIMATE, not a guaranteed result • Whiteout Stats data • Oracle estimates the same way: from scanned data, not the game engine",
         "err_no_key_t": "API key missing",
-        "err_no_key_x": "No Whiteout Stats API key is configured.\n\nSet it in **/settings → Player Sync → API Key** (the same key the daily sync uses), or as the `WOS_STATS_KEY` environment variable in Render. Without a key I cannot look up players, alliances or states.",
+        "err_no_key_x": "No Whiteout Stats API key is configured.\n\nSet it in **/alianza ajustes → Player Sync → API Key** (the same key the daily sync uses), or as the `WOS_STATS_KEY` environment variable in Render. Without a key I cannot look up players, alliances or states.",
         "err_rate_t": "Query limit reached",
         "err_rate_x": "Whiteout Stats asked us to wait a bit (too many queries). Try again in a minute. Data stays cached for 10 minutes, so the next query may come from there.",
         "err_service_t": "Whiteout Stats is not responding",
@@ -246,7 +246,7 @@ I18N = {
         "err_timeout_x": "The lookup exceeded 30 seconds and was cancelled so it would not hang. Try again in a minute.",
         "err_not_found_t": "Not found",
         "err_key_t": "The key was not accepted",
-        "err_key_x": "Whiteout Stats rejected the key saved in Player Sync. Check it in **/settings → Player Sync → API Key** and save it again.",
+        "err_key_x": "Whiteout Stats rejected the key saved in Player Sync. Check it in **/alianza ajustes → Player Sync → API Key** and save it again.",
         "err_404_x": "No data for {what} in Whiteout Stats. Check that the name, FID, state or alliance tag is spelled correctly. The alliance tag is case-sensitive.",
         "err_202_t": "New player, no data yet",
         "err_202_x": "Whiteout Stats is still looking up that player for the first time. Try again in a few minutes.",
@@ -255,7 +255,7 @@ I18N = {
         "resolve_not_found": "I did not find **{name}** in the bot's database (TKA, ZUO and tka). Whiteout Stats has no name search, only FID. Give me their FID (the number under their photo in the game) and I will look them up directly.",
         "resolve_several": "There are several players with that name in the bot's database. Use the exact FID:\n{lista}",
         "dup_note": "There are **{total} players** called **{name}**; I am showing you the one from {label} (FID `{fid}`).",
-        "dup_other": "• The other one: {label} — to see it use `/jugador {fid}`.",
+        "dup_other": "• The other one: {label} — to see it use `/jugador tarjeta {fid}`.",
         "shield_no_data": "No shield data (that city has not been scanned)",
         "shield_on": "🛡️ Shielded until <t:{ts}:R>",
         "shield_off": "🔓 No shield (shield expired)",
@@ -322,7 +322,7 @@ I18N = {
         "tophornos_title": "Top furnaces — bot database",
         "tophornos_list": "🔝 Top {n} by furnace",
         "tophornos_empty_t": "No members loaded",
-        "tophornos_empty_x": "There are no members loaded in the bot's database yet. Player Sync import is pending (/settings → Player Sync): once the sync loads the members, this ranking will come from there.",
+        "tophornos_empty_x": "There are no members loaded in the bot's database yet. Player Sync import is pending (/alianza ajustes → Player Sync): once the sync loads the members, this ranking will come from there.",
         "tophornos_note": "From the bot's local database (Player Sync), not Whiteout Stats. The power-only ranking is /leaderboard.",
         "prep_battle_f": "⏳ Next SvS battle",
         "prep_rival_line": "🆚 Opponent: State {kid}",
@@ -388,7 +388,7 @@ I18N = {
         "footer_namewatch": "TKA BOT • Historia bota (Player Sync) • Obecna nazwa pochodzi z Whiteout Stats",
         "footer_simular": "TKA BOT • SZACUNEK, a nie gwarantowany wynik • Dane Whiteout Stats • Oracle szacuje tak samo: na podstawie zeskanowanych danych, a nie silnika gry",
         "err_no_key_t": "Brak klucza API",
-        "err_no_key_x": "Nie skonfigurowano klucza API Whiteout Stats.\n\nUstaw go w **/settings → Player Sync → API Key** (ten sam klucz, którego używa codzienna synchronizacja) lub jako zmienną środowiskową `WOS_STATS_KEY` w Render. Bez klucza nie mogę wyszukiwać graczy, sojuszy ani stanów.",
+        "err_no_key_x": "Nie skonfigurowano klucza API Whiteout Stats.\n\nUstaw go w **/alianza ajustes → Player Sync → API Key** (ten sam klucz, którego używa codzienna synchronizacja) lub jako zmienną środowiskową `WOS_STATS_KEY` w Render. Bez klucza nie mogę wyszukiwać graczy, sojuszy ani stanów.",
         "err_rate_t": "Osiągnięto limit zapytań",
         "err_rate_x": "Whiteout Stats poprosiło, żebyśmy chwilę poczekali (za dużo zapytań). Spróbuj ponownie za minutę. Dane zostają w pamięci podręcznej przez 10 minut, więc następne zapytanie może pochodzić stamtąd.",
         "err_service_t": "Whiteout Stats nie odpowiada",
@@ -401,7 +401,7 @@ I18N = {
         "err_timeout_x": "Zapytanie przekroczyło 30 sekund i zostało anulowane. Spróbuj ponownie za minutę.",
         "err_not_found_t": "Nie znaleziono",
         "err_key_t": "Klucz nie został zaakceptowany",
-        "err_key_x": "Whiteout Stats odrzuciło klucz zapisany w Player Sync. Sprawdź go w **/settings → Player Sync → API Key** i zapisz ponownie.",
+        "err_key_x": "Whiteout Stats odrzuciło klucz zapisany w Player Sync. Sprawdź go w **/alianza ajustes → Player Sync → API Key** i zapisz ponownie.",
         "err_404_x": "Brak danych dla {what} w Whiteout Stats. Sprawdź, czy nazwa, FID, stan lub tag sojuszu są poprawnie napisane. Tag sojuszu rozróżnia wielkie i małe litery.",
         "err_202_t": "Nowy gracz, brak danych",
         "err_202_x": "Whiteout Stats dopiero szuka tego gracza po raz pierwszy. Spróbuj ponownie za kilka minut.",
@@ -410,7 +410,7 @@ I18N = {
         "resolve_not_found": "Nie znalazłem gracza **{name}** w bazie bota (TKA, ZUO i tka). Whiteout Stats nie ma wyszukiwania po nazwie, tylko po FID. Podaj mi jego FID (numer pod jego zdjęciem w grze), a wyszukam go bezpośrednio.",
         "resolve_several": "W bazie bota jest kilku graczy o tym imieniu. Użyj dokładnego FID:\n{lista}",
         "dup_note": "Jest **{total} graczy** o imieniu **{name}**; pokazuję tego z {label} (FID `{fid}`).",
-        "dup_other": "• Ten drugi: {label} — żeby go zobaczyć, użyj `/jugador {fid}`.",
+        "dup_other": "• Ten drugi: {label} — żeby go zobaczyć, użyj `/jugador tarjeta {fid}`.",
         "shield_no_data": "Brak danych o tarczy (to miasto nie zostało zeskanowane)",
         "shield_on": "🛡️ Tarcza do <t:{ts}:R>",
         "shield_off": "🔓 Brak tarczy (tarcza wygasła)",
@@ -477,7 +477,7 @@ I18N = {
         "tophornos_title": "Top pieców — baza bota",
         "tophornos_list": "🔝 Top {n} według pieca",
         "tophornos_empty_t": "Brak wczytanych członków",
-        "tophornos_empty_x": "W bazie bota nie ma jeszcze wczytanych członków. Import Player Sync oczekuje (/settings → Player Sync): gdy synchronizacja wczyta członków, ten ranking będzie pochodził stamtąd.",
+        "tophornos_empty_x": "W bazie bota nie ma jeszcze wczytanych członków. Import Player Sync oczekuje (/alianza ajustes → Player Sync): gdy synchronizacja wczyta członków, ten ranking będzie pochodził stamtąd.",
         "tophornos_note": "Z lokalnej bazy bota (Player Sync), a nie z Whiteout Stats. Ranking tylko według mocy to /leaderboard.",
         "prep_battle_f": "⏳ Następna bitwa SvS",
         "prep_rival_line": "🆚 Rywal: Stan {kid}",
@@ -652,93 +652,55 @@ _FACTOR_LABEL_I18N = {
 # /idioma se muestra en su propio idioma (español, English, polski).
 HELP_BODY = {
     "es": (
-        "Comandos estilo Oracle, con datos públicos de Whiteout Stats. "
-        "Todo sale como tarjeta azul hielo de **TKA BOT**.\n\n"
-        "• **/jugador** `Zakponeck` — tarjeta de un jugador, con su equipo de gobernador\n"
-        "• **/equipo** `Zakponeck` — tarjeta con IMAGEN del equipo de gobernador de un jugador (Oracle no la tiene)\n"
-        "• **/arena** `jugador` — Arena Lineup: sus 5 héroes y el equipo de cada uno\n"
-        "• **/simular** `jugador1` `jugador2` — simulador de batalla (ESTIMACIÓN, no garantizada)\n"
-        "• **/comparar** `jugador1` `jugador2` — los dos jugadores lado a lado en una imagen (equipo de gobernador y top 3 héroes), con los números reales y una línea de ventaja ESTIMADA (mismo estimador que /simular)\n"
-        "• **/top-hornos** `10` — top jugadores por horno (y luego por poder), de la base local del bot\n"
-        "• **/namewatch** `Zakponeck` — historial de cambios de nombre del jugador\n"
-        "• **/alianza** `estado` `alianza` — tarjeta de una alianza y su top 10\n"
-        "• **/estado** `estado` — resumen del estado y sus tops\n"
-        "• **/prep** `estado` — SvS: próxima batalla con cuenta atrás (el detalle por día necesita Frosty $4/mes)\n"
-        "• **/find** `Zakponeck` — coordenadas y escudo de un jugador\n"
-        "• **/leaderboard** `estado` `tablero` — top 10 de jugadores: poder, mascotas, expertos, laberinto…\n"
-        "• **/poder** `jugador` — desglose de poder (tropas, edificios, héroes, equipo, mascotas, expertos)\n"
-        "• **/instalaciones** `estado` `filtro` — instalaciones vulnerables, dueño, buff y coordenadas\n"
-        "• **/svs-historial** `estado` — historial SvS gratis: preparación, castillo, rivales y rey\n"
-        "• **/api-uso** — saldo de consultas Whiteout Stats (no gasta cuota)\n"
-        "• **/settings-secrets** — menú grande (admins): avisos instalaciones, comparar desglose, foto alianza, salud, cuota, historial, watchlist/escudo, resumen, profunda, rankings 100, percentiles, SvS, vecinos, nombre/horno, salud del bot y guía\n"
-        "• **/salud-bot** — privado (admins): servicio, memoria, errores, sync, cuota y registro 127\n"
-        "• **/top** `estado` — top 10 de alianzas por poder\n"
-        "• **/pulse** — resumen de tu estado y de la base del bot\n"
-        "• **/transfers** — lo que sí sabemos de transferencias (sin inventar fechas)\n"
-        "• **/hive** `estado` `alianza` — colmena en texto, con coordenadas y escudo\n"
-        "• **/idioma** `polski` — tu idioma para las tarjetas: español, inglés o polaco\n"
-        "• **/restaurar** `archivo` — restaura un respaldo del bot (.zip) en mensaje directo, solo admin global\n\n"
-        "Los datos pueden tener hasta 1 hora de retraso y quedan en caché "
-        "10 minutos. La llave es la misma de Player Sync (/settings → API Key)."
+        "Comandos de **TKA BOT** por grupo: escribe el grupo y elige. "
+        "Datos públicos de Whiteout Stats, gratis.\n\n"
+        "• **/jugador** — perfil · tarjeta · arena · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/estado** — info (con mapa) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
+        "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
+        "• **/transferencias** — ventana · guia · reclutar\n"
+        "• **/codigos** — códigos de regalo recientes\n"
+        "• **/oso** — agregar · ver · historial\n"
+        "• **/ministro** — apartar · cancelar · lista · archivos\n"
+        "• **/bot** — ayuda · idioma · idea · canal · cuota\n"
+        "• **/admin** — menu · salud · actualizar · restaurar · vigilancia · respaldo (solo admins)\n"
+        "• **/tema** — tema visual del bot\n\n"
+        "Ejemplo: `/jugador perfil` con nombre o ID. Los datos pueden "
+        "llevar hasta 1 hora de retraso. La llave es la misma de "
+        "Player Sync (/alianza ajustes)."
     ),
     "en": (
-        "Oracle-style commands, with public Whiteout Stats data. "
-        "Everything comes out as a blue-ice **TKA BOT** card.\n\n"
-        "• **/jugador** `Zakponeck` — a player's card, with their governor gear\n"
-        "• **/equipo** `Zakponeck` — IMAGE card of a player's governor gear (Oracle does not have it)\n"
-        "• **/arena** `player` — Arena Lineup: their 5 heroes and each hero's gear\n"
-        "• **/simular** `player1` `player2` — battle simulator (ESTIMATE, not guaranteed)\n"
-        "• **/comparar** `player1` `player2` — both players side by side in one image (governor gear and top 3 heroes), with the real numbers and an ESTIMATED advantage line (same estimator as /simular)\n"
-        "• **/top-hornos** `10` — top players by furnace (then by power), from the bot's local database\n"
-        "• **/namewatch** `Zakponeck` — a player's name-change history\n"
-        "• **/alianza** `state` `alliance` — an alliance card and its top 10\n"
-        "• **/estado** `state` — state summary and its leaderboards\n"
-        "• **/prep** `state` — SvS: next battle with countdown (daily detail needs Frosty $4/month)\n"
-        "• **/find** `Zakponeck` — a player's coordinates and shield\n"
-        "• **/leaderboard** `state` `board` — top 10 players: power, pets, experts, labyrinth…\n"
-        "• **/poder** `player` — power breakdown (troops, buildings, heroes, gear, pets, experts)\n"
-        "• **/instalaciones** `state` `filter` — vulnerable facilities, owner, buff and coordinates\n"
-        "• **/svs-historial** `state` — free SvS history: prep, castle, opponents and king\n"
-        "• **/api-uso** — Whiteout Stats request balance (does not spend quota)\n"
-        "• **/settings-secrets** — big menu (admins): facility alerts, breakdown compare, alliance photo, health, quota, history, watchlist/shield, weekly summary, deep alliance, rankings 100, percentiles, SvS, neighbours and guide\n"
-        "• **/top** `state` — top 10 alliances by power\n"
-        "• **/pulse** — summary of your state and the bot's database\n"
-        "• **/transfers** — what we actually know about transfers (no invented dates)\n"
-        "• **/hive** `state` `alliance` — hive as text, with coordinates and shield\n"
-        "• **/idioma** `polski` — your language for the cards: Spanish, English or Polish\n"
-        "• **/restaurar** `file` — restores a bot backup (.zip) in a direct message, global admin only\n\n"
-        "Data may be up to 1 hour old and stays cached for 10 minutes. "
-        "The key is the same one as Player Sync (/settings → API Key)."
+        "**TKA BOT** commands by group: type the group and pick. "
+        "Public Whiteout Stats data, free.\n\n"
+        "• **/jugador** — perfil · tarjeta · arena · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/estado** — info (with map) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
+        "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
+        "• **/transferencias** — ventana · guia · reclutar\n"
+        "• **/codigos** — recent gift codes\n"
+        "• **/oso** — agregar · ver · historial\n"
+        "• **/ministro** — apartar · cancelar · lista · archivos\n"
+        "• **/bot** — ayuda · idioma · idea · canal · cuota\n"
+        "• **/admin** — menu · salud · actualizar · restaurar · vigilancia · respaldo (admins only)\n"
+        "• **/tema** — bot visual theme\n\n"
+        "Example: `/jugador perfil` with a name or ID. Data may be up "
+        "to 1 hour old. The key is the same as Player Sync "
+        "(/alianza ajustes)."
     ),
     "pl": (
-        "Komendy w stylu Oracle, z publicznymi danymi Whiteout Stats. "
-        "Wszystko wychodzi jako niebiesko-lodowa karta **TKA BOT**.\n\n"
-        "• **/jugador** `Zakponeck` — karta gracza, z jego ekwipunkiem gubernatora\n"
-        "• **/equipo** `Zakponeck` — karta ze ZDJĘCIEM ekwipunku gubernatora gracza (Oracle tego nie ma)\n"
-        "• **/arena** `gracz` — Skład Areny: jego 5 bohaterów i ekwipunek każdego z nich\n"
-        "• **/simular** `gracz1` `gracz2` — symulator bitwy (SZACUNEK, bez gwarancji)\n"
-        "• **/comparar** `gracz1` `gracz2` — obaj gracze obok siebie na jednym obrazku (ekwipunek gubernatora i top 3 bohaterów), z prawdziwymi liczbami i linią SZACOWANEJ przewagi (ten sam estymator co /simular)\n"
-        "• **/top-hornos** `10` — najlepsi gracze według pieca (a potem według mocy), z lokalnej bazy bota\n"
-        "• **/namewatch** `Zakponeck` — historia zmian nazwy gracza\n"
-        "• **/alianza** `stan` `sojusz` — karta sojuszu i jego top 10\n"
-        "• **/estado** `stan` — podsumowanie stanu i jego rankingi\n"
-        "• **/prep** `stan` — SvS: następna bitwa z odliczaniem (dzienne szczegóły wymagają Frosty 4 $/mies.)\n"
-        "• **/find** `Zakponeck` — współrzędne i tarcza gracza\n"
-        "• **/leaderboard** `stan` `tablica` — top 10 graczy: moc, zwierzaki, eksperci, labirynt…\n"
-        "• **/poder** `gracz` — podział mocy (oddziały, budynki, bohaterowie, ekwipunek, zwierzaki, eksperci)\n"
-        "• **/instalaciones** `stan` `filtr` — podatne instalacje, właściciel, buff i współrzędne\n"
-        "• **/svs-historial** `stan` — darmowa historia SvS: przygotowanie, zamek, rywale i król\n"
-        "• **/api-uso** — saldo zapytań Whiteout Stats (nie zużywa limitu)\n"
-        "• **/settings-secrets** — duże menu (admini): alerty instalacji, porównanie podziału, zdjęcie sojuszu, zdrowie, limit, historia, watchlist/tarcza, podsumowanie i przewodnik\n"
-        "• **/top** `stan` — top 10 sojuszy według mocy\n"
-        "• **/pulse** — podsumowanie twojego stanu i bazy bota\n"
-        "• **/transfers** — to, co naprawdę wiemy o transferach (bez wymyślonych dat)\n"
-        "• **/hive** `stan` `sojusz` — rój jako tekst, ze współrzędnymi i tarczą\n"
-        "• **/idioma** `polski` — Twój język kart: hiszpański, angielski lub polski\n"
-        "• **/restaurar** `plik` — przywraca kopię zapasową bota (.zip) w wiadomości prywatnej, tylko administrator globalny\n\n"
-        "Dane mogą mieć do 1 godziny opóźnienia i zostają w pamięci "
-        "podręcznej przez 10 minut. Klucz jest ten sam co w Player Sync "
-        "(/settings → API Key)."
+        "Komendy **TKA BOT** według grup: wpisz grupę i wybierz. "
+        "Publiczne dane Whiteout Stats, za darmo.\n\n"
+        "• **/jugador** — perfil · tarjeta · arena · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/estado** — info (z mapą) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
+        "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
+        "• **/transferencias** — ventana · guia · reclutar\n"
+        "• **/codigos** — ostatnie kody prezentowe\n"
+        "• **/oso** — agregar · ver · historial\n"
+        "• **/ministro** — apartar · cancelar · lista · archivos\n"
+        "• **/bot** — ayuda · idioma · idea · canal · cuota\n"
+        "• **/admin** — menu · salud · actualizar · restaurar · vigilancia · respaldo (tylko admini)\n"
+        "• **/tema** — motyw wizualny bota\n\n"
+        "Przykład: `/jugador perfil` z nazwą lub ID. Dane mogą mieć "
+        "do 1 godziny opóźnienia. Klucz jest ten sam co w Player Sync "
+        "(/alianza ajustes)."
     ),
 }
 
@@ -754,7 +716,7 @@ def _error_embed(title: str, text: str, lang: str = "es") -> discord.Embed:
 ERR_NO_KEY = _error_embed(
     "Falta la llave de la API",
     "No hay una llave de Whiteout Stats configurada.\n\n"
-    "Ponla en **/settings → Player Sync → API Key** (es la misma llave que "
+    "Ponla en **/alianza ajustes → Player Sync → API Key** (es la misma llave que "
     "usa el sync diario), o como variable de entorno `WOS_STATS_KEY` en Render. "
     "Sin llave no puedo consultar jugadores, alianzas ni estados.",
 )
@@ -2179,7 +2141,7 @@ def _valid_avatar_bytes(data):
     Antes bastaba descargar bytes: si la primera URL devolvía HTML,
     un error del CDN o una imagen truncada, se aceptaba, el render
     fallaba y salía la inicial sin probar la foto guardada."""
-    if not data or len(data) > 10_000_000:
+    if not data or len(data) > 25_000_000:
         return False
     try:
         import io as _io
@@ -2189,6 +2151,31 @@ def _valid_avatar_bytes(data):
             return pic.width > 0 and pic.height > 0
     except Exception:
         return False
+
+
+def _normalize_avatar_bytes(data):
+    """Foto lista para tarjeta: primer cuadro, máximo 512 px, PNG.
+
+    /jugador solo pone la URL como miniatura y Discord la baja; en
+    /arena la baja mini-2. Fotos personalizadas grandes o en
+    formatos raros (WebP/animadas/CMYK) deben reducirse aquí, no
+    rechazarse y caer a la inicial (caso WahNah: jugador sí, arena W).
+    No se guarda en disco: solo memoria para dibujar la tarjeta."""
+    if not data or len(data) > 25_000_000:
+        return None
+    try:
+        import io as _io
+        from PIL import Image, ImageOps
+        with Image.open(_io.BytesIO(data)) as pic:
+            pic.seek(0)
+            pic.load()
+            pic = ImageOps.exif_transpose(pic).convert("RGBA")
+            pic.thumbnail((512, 512), Image.LANCZOS)
+            out = _io.BytesIO()
+            pic.save(out, "PNG", optimize=True)
+            return out.getvalue()
+    except Exception:
+        return None
 
 
 def _chief_gear_hidden(player) -> bool:
@@ -5586,7 +5573,7 @@ _SECRETS_GUIDE = {
                "detectados en la base local tras el sync diario, por DM al dueño "
                "o en el canal privado donde lo actives. Primera revisión siembra "
                "la foto y no avisa.\n"
-               "• **Salud del bot**: /salud-bot privado (admins) con servicio, "
+               "• **Salud del bot**: /admin salud privado (admins) con servicio, "
                "memoria, errores recientes, última sync, cuota y registro.\n"
                "• **Alianza profunda**: manual con confirmación; mediana, concentración, "
                "hornos, rangos, escudos y desglose agregado de Whiteout Stats.\n"
@@ -7658,9 +7645,9 @@ class TkaOracle(commands.Cog):
             return None
 
     async def _fetch_avatar_bytes(self, url):
-        """Foto del jugador, máximo 10 MB (fotos personalizadas del
-        juego pueden pasar de 2 MB: con el límite viejo se rechazaban
-        y salía la inicial, caso LordStachu). Reintenta variantes:
+        """Foto del jugador, máximo 25 MB y reducida a 512 px (fotos
+        personalizadas pueden pasar de 2/10 MB: se rechazaban y salía
+        la inicial, casos LordStachu/WahNah). Reintenta variantes:
         https, sin Accept y con Referer, por si el CDN filtra."""
         if not url or not str(url).startswith(("http://", "https://")):
             return None
@@ -7687,14 +7674,16 @@ class TkaOracle(commands.Cog):
                         logger.warning("TKA avatar: %s HTTP %s",
                                        host, resp.status)
                         continue
-                    data = await resp.content.read(10_000_001)
-                    if not _valid_avatar_bytes(data):
+                    data = await resp.content.read(25_000_001)
+                    avatar = await asyncio.to_thread(
+                        _normalize_avatar_bytes, data)
+                    if not avatar:
                         logger.warning(
                             "TKA avatar: %s no es imagen válida "
                             "(%s, %s bytes)", host, resp.content_type,
                             len(data))
                         continue
-                    return data
+                    return avatar
             except Exception as exc:
                 logger.warning("TKA avatar: %s %s", host,
                                type(exc).__name__)
@@ -7709,6 +7698,24 @@ class TkaOracle(commands.Cog):
             avatar = await self._fetch_avatar_bytes(url)
             if avatar:
                 return avatar
+        # Respaldo base fresco: /arena pide base,heroes y esa copia a
+        # veces viene sin avatar_url o con una caducada, mientras
+        # /jugador (base,ranks,...) sí trae la foto actual. Solo si
+        # todo lo anterior falló se gasta esta consulta extra.
+        try:
+            status, fresh = await self._get(
+                f"/players/{fid}", {"include": "base"}, no_cache=True)
+            if status == 200 and isinstance(fresh, dict):
+                fresh_player = _player_from(fresh)
+                for url in _avatar_candidates(fresh_player, fresh, None):
+                    if url in candidates:
+                        continue
+                    candidates.append(url)
+                    avatar = await self._fetch_avatar_bytes(url)
+                    if avatar:
+                        return avatar
+        except Exception as exc:
+            logger.warning("TKA avatar base: %s", type(exc).__name__)
         # Último respaldo real: el roster de su alianza también trae
         # avatar_url por miembro (docs API). Si la base y el registro
         # vienen sin foto, de ahí sale sin inventar nada.
@@ -9542,7 +9549,7 @@ class TkaOracle(commands.Cog):
     async def salud_bot(self, interaction: discord.Interaction):
         if not self._secrets_allowed(interaction):
             await interaction.response.send_message(embed=_error_embed(
-                "Solo administradores", "/salud-bot es solo para administradores."),
+                "Solo administradores", "/admin salud es solo para administradores."),
                 ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
@@ -9614,7 +9621,7 @@ class TkaOracle(commands.Cog):
             await interaction.response.edit_message(
                 embed=_card("Ya hay una actualización en curso",
                             "Espera a que termine y revisa con "
-                            "`/actualizar-bot estado`."),
+                            "`/admin actualizar` (acción estado)."),
                 view=None)
             return
         except OSError as exc:
@@ -9634,7 +9641,7 @@ class TkaOracle(commands.Cog):
                 "(módulos, comandos sincronizados, registro). Si algo "
                 "falla, revierte solo a la versión anterior.\n\n"
                 "El bot se va a desconectar unos segundos. Cuando vuelva, "
-                "revisa el resultado con `/actualizar-bot estado`."),
+                "revisa el resultado con `/admin actualizar` (acción estado)."),
             view=None)
 
     @app_commands.command(name="actualizar-bot", description="Solo dueño: actualiza TKA bot desde GitHub main y lo reinicia (Oracle mini-2).")

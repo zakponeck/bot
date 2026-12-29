@@ -265,7 +265,7 @@ class AllianceRegistration(commands.Cog):
             # No home state to inherit or confirm against, so we can't work it out.
             await interaction.followup.send(
                 f"{theme.infoIcon} This alliance has members in several states, so "
-                f"we can't tell which one you're in. Run `/register` again and fill in "
+                f"we can't tell which one you're in. Run `/alianza registrar` again and fill in "
                 f"the **state** option with your state number.", ephemeral=True)
             return
 

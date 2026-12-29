@@ -802,7 +802,7 @@ class MinisterSchedule(commands.Cog):
 
         if not log_channel:
             await send_text(interaction,
-                f"[Warning] Could not find a log channel. Log channel is needed before clearing the appointment \n\nRun `/settings` → Minister Scheduling → Channel Setup and choose a log channel")
+                f"[Warning] Could not find a log channel. Log channel is needed before clearing the appointment \n\nRun `/alianza ajustes` → Minister Scheduling → Channel Setup and choose a log channel")
             return
 
         try:

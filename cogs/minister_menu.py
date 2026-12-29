@@ -878,7 +878,7 @@ class MinisterChannelView(discord.ui.View):
 
         if not channel or not log_channel:
             await interaction.response.send_message(
-                f"Could not find {activity_name} channel or log channel. Make sure to select a channel for each minister type for the bot to send the updated list, and a log channel.\n\nYou can do so by running `/settings` → Minister Scheduling → Channel Setup",
+                f"Could not find {activity_name} channel or log channel. Make sure to select a channel for each minister type for the bot to send the updated list, and a log channel.\n\nYou can do so by running `/alianza ajustes` → Minister Scheduling → Channel Setup",
                 ephemeral=True
             )
             return
@@ -1690,7 +1690,7 @@ class MinisterMenu(commands.Cog):
 
         if not log_channel:
             await interaction.response.send_message(
-                f"[Warning] Could not find a log channel. Log channel is needed before clearing the appointment \n\nRun `/settings` → Minister Scheduling → Channel Setup and choose a log channel", ephemeral=True)
+                f"[Warning] Could not find a log channel. Log channel is needed before clearing the appointment \n\nRun `/alianza ajustes` → Minister Scheduling → Channel Setup and choose a log channel", ephemeral=True)
             return
 
         embed = discord.Embed(
