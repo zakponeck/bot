@@ -5,7 +5,7 @@ import sqlite3
 from PIL import Image
 
 from cogs.tka_oracle import (
-    PLAYER_MENU_PAGES, _PlayerMenuView, _avatar_candidates,
+    PLAYER_MENU_PAGES, _PlayerMenuView, _avatar_candidates, _valid_avatar_bytes,
     _progression_rows, _redemption_summary,
     render_overview_card, render_redemptions_card)
 
@@ -98,3 +98,21 @@ def test_history_mezcla_poder_previo_no_solo_hoy(tmp_path):
     powers = [r[1] for r in rows]
     assert powers == [900_000_000, 950_000_000, 1_000_000_000]
     assert rows[-1][0] - rows[0][0] > 29 * 86400
+
+
+def test_avatar_candidates_formatos_y_validacion():
+    out = _avatar_candidates(
+        {"avatar_image": "//cdn.example.com/lord.png",
+         "avatar": {"url": "https://cdn.example.com/lord2.png"}},
+        {"base": {"head_url": "https://cdn.example.com/lord3.png"}},
+        "https://cdn.example.com/guardada.png")
+    assert out == ["https://cdn.example.com/lord.png",
+                   "https://cdn.example.com/lord2.png",
+                   "https://cdn.example.com/lord3.png",
+                   "https://cdn.example.com/guardada.png"]
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (255, 122, 0)).save(buf, "PNG")
+    assert _valid_avatar_bytes(buf.getvalue()) is True
+    # HTML/error del CDN no debe bloquear el respaldo guardado.
+    assert _valid_avatar_bytes(b"<html>403</html>") is False
+    assert _valid_avatar_bytes(b"") is False

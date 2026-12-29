@@ -2144,21 +2144,51 @@ def _avatar_candidates(player, data=None, stored=None):
     si esa URL caducaba o el CDN la rechazaba, salía la inicial aunque
     el registro sí tenía foto buena (foto que no sale)."""
     out = []
+    keys = ("avatar_url", "avatar_image", "avatar", "profile_picture",
+            "profile_image", "image_url", "icon_url", "photo_url",
+            "head_url", "head_image", "portrait_url")
     def add(v):
-        if isinstance(v, str) and v.startswith(("http://", "https://")) and v not in out:
+        if isinstance(v, dict):
+            for key in keys + ("url", "src"):
+                add(v.get(key))
+            return
+        if not isinstance(v, str):
+            return
+        v = v.strip()
+        if v.startswith("//"):
+            v = "https:" + v
+        if v.startswith(("http://", "https://")) and v not in out:
             out.append(v)
-    for src in (player or {}, data or {}):
-        if isinstance(src, dict):
-            for key in ("avatar_url", "avatar", "profile_picture",
-                        "profile_image", "image_url", "icon_url", "photo_url"):
-                add(src.get(key))
-            nested = src.get("player")
-            if isinstance(nested, dict):
-                for key in ("avatar_url", "avatar", "profile_picture",
-                            "profile_image", "image_url", "icon_url", "photo_url"):
-                    add(nested.get(key))
+    def scan(src):
+        if not isinstance(src, dict):
+            return
+        for key in keys:
+            add(src.get(key))
+        for nest in ("player", "base", "profile"):
+            if isinstance(src.get(nest), dict):
+                scan(src[nest])
+    scan(player or {})
+    scan(data or {})
     add(stored)
     return out
+
+
+def _valid_avatar_bytes(data):
+    """True solo si PIL puede decodificar la foto completa.
+
+    Antes bastaba descargar bytes: si la primera URL devolvía HTML,
+    un error del CDN o una imagen truncada, se aceptaba, el render
+    fallaba y salía la inicial sin probar la foto guardada."""
+    if not data or len(data) > 2_000_000:
+        return False
+    try:
+        import io as _io
+        from PIL import Image
+        with Image.open(_io.BytesIO(data)) as pic:
+            pic.load()
+            return pic.width > 0 and pic.height > 0
+    except Exception:
+        return False
 
 
 def _chief_gear_hidden(player) -> bool:
@@ -7155,8 +7185,12 @@ class TkaOracle(commands.Cog):
         (probado con WahNah/Zakponeck: salía la inicial), pero el
         sync sí guarda la foto real de los miembros registrados."""
         try:
-            with closing(sqlite3.connect(
-                    "db/users.sqlite", timeout=30.0)) as conn:
+            root = os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__)))
+            db_path = os.path.join(root, "db", "users.sqlite")
+            if not os.path.exists(db_path):
+                db_path = "db/users.sqlite"
+            with closing(sqlite3.connect(db_path, timeout=30.0)) as conn:
                 row = conn.execute(
                     "SELECT avatar_url FROM users WHERE fid = ?",
                     (fid,)).fetchone()
@@ -7181,7 +7215,12 @@ class TkaOracle(commands.Cog):
                     logger.warning("TKA avatar: HTTP %s", resp.status)
                     return None
                 data = await resp.content.read(2_000_001)
-                return data if 0 < len(data) <= 2_000_000 else None
+                if not _valid_avatar_bytes(data):
+                    logger.warning(
+                        "TKA avatar: respuesta no es imagen válida "
+                        "(%s, %s bytes)", resp.content_type, len(data))
+                    return None
+                return data
         except Exception as exc:
             logger.warning("TKA avatar: %s", type(exc).__name__)
             return None
