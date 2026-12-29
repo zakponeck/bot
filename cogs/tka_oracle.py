@@ -1601,6 +1601,24 @@ def _parse_hero_gear(hero: dict) -> dict:
     return gear
 
 
+# Clase conocida de héroes Gen 8-19 (guía de héroes verificada); solo
+# respaldo si la API no trae la clase en el héroe ni en su equipo.
+_HERO_TROOP_KNOWN = {
+    "gatot": "infantry", "sonya": "lancer", "hendrik": "marksman",
+    "magnus": "infantry", "fred": "lancer", "xura": "marksman",
+    "gregory": "infantry", "freya": "lancer", "blanchette": "marksman",
+    "eleonora": "infantry", "lloyd": "lancer", "rufus": "marksman",
+    "hervor": "infantry", "karol": "lancer", "ligeia": "marksman",
+    "gisela": "infantry", "flora": "lancer", "vulcanus": "marksman",
+    "elif": "infantry", "dominic": "lancer", "cara": "marksman",
+    "hank": "infantry", "estrella": "lancer", "viveca": "marksman",
+    "seigel": "infantry", "ursar": "lancer", "aisling": "marksman",
+    "aiden": "infantry", "bertha": "lancer", "eleanor": "marksman",
+    "jordan": "infantry", "nikola": "lancer", "aisha": "marksman",
+    "balor": "infantry", "luca": "lancer", "aurora": "marksman",
+}
+
+
 def _hero_troop(entry: dict) -> str | None:
     """Clase de tropa del héroe (infantry/lancer/marksman), si la API
     la trae (claves "class"/"troop"/...). Solo se usa para elegir el
@@ -1609,9 +1627,19 @@ def _hero_troop(entry: dict) -> str | None:
     if not isinstance(entry, dict):
         return None
     raw = _ci_get(entry, "class", "troop", "troop_type", "troop_class",
-                  "class_type")
+                  "class_type", "troop_label")
     if raw is None:
-        return None
+        # El equipo de la API trae troop/troop_label por pieza.
+        gear_raw = _ci_get(entry, "gear", "equipment", "hero_gear")
+        if isinstance(gear_raw, list):
+            for item in gear_raw:
+                if isinstance(item, dict):
+                    raw = _ci_get(item, "troop", "troop_label", "class")
+                    if raw is not None:
+                        break
+    if raw is None:
+        name = str(_ci_get(entry, "name", "hero_name") or "").strip().lower()
+        return _HERO_TROOP_KNOWN.get(name)
     text = str(raw).lower()
     for troop, words in (("infantry", ("infantr", "infanter")),
                          ("lancer", ("lancer", "lancero")),
@@ -2466,28 +2494,153 @@ def _premium_panel(d, box, radius=28, fill=(13, 34, 68, 218),
                         width=width)
 
 
-def render_arena_card(heroes: list, player_line: str,
-                      labyrinth=None, lang: str = "es") -> bytes | None:
-    """Dibuja la tarjeta de imagen Arena Lineup (1200x1600 PNG), estilo
-    la tarjeta de Oracle: cabecera azul-hielo TKA BOT con nombre,
-    estado y Laberinto, y 5 filas con el retrato de cada héroe, su
-    nivel/estrellas/habilidades y sus 5 piezas de equipo con su nivel.
+# --- Tarjeta de arena naranja/negro TKA (opción B, 2026-12-29) ----------
+# Resumen de composición, chip de tropa + posición, barra por pieza
+# hasta Nv. 100 y fuente/confianza DENTRO de la imagen. Retratos e
+# iconos reales del juego (assets/), recortados sin deformar.
+_TROOP_LABELS = {
+    "es": {"infantry": "INFANTERÍA", "lancer": "LANCERO",
+           "marksman": "TIRADOR", None: "TROPA —"},
+    "en": {"infantry": "INFANTRY", "lancer": "LANCER",
+           "marksman": "MARKSMAN", None: "TROOP —"},
+    "pl": {"infantry": "PIECHOTA", "lancer": "LANCER",
+           "marksman": "STRZELEC", None: "WOJSKO —"},
+}
+_TROOP_CHIP = {"infantry": (255, 122, 0), "lancer": (230, 57, 70),
+               "marksman": (255, 176, 0), None: (90, 90, 90)}
 
-    `heroes` es la lista de _parse_heroes (nombre, nivel, estrellas,
-    habilidades, equipo por hueco con nivel, mejora y calidad).
-    Cada casilla genérica (Casco/Guantes/Pecho/Botas) usa el color de
-    fondo de su calidad como Oracle (Común gris, Poco común verde,
-    Raro azul, Épico morado, Mítico dorado, Legendario rojo) y
-    muestra la mejora (+N) como insignia arriba a la derecha; el
-    "Nv. X" de abajo sigue siendo el gear_level. Sin calidad (o con
-    red true sin calidad -> rojo Legendario) la casilla queda en el
-    azul-hielo neutro de antes, sin calidad inventada. El hueco de
-    arma lleva el arma exclusiva del héroe cuando se conoce y
-    siempre usa azul-hielo (el esquema no le da calidad ni mejora).
-    Los iconos son los reales del juego en calidad 5 (ver
-    _hero_gear_icon_path). Héroe sin retrato -> casilla con su
-    inicial; pieza sin nivel -> casilla gris. Sin héroes -> None
-    (no hay nada que dibujar)."""
+
+def _arena_summary(heroes: list, lang: str = "es") -> dict:
+    """Resumen honesto de la alineación: conteo por tropa (solo clases
+    conocidas), promedio de nivel de equipo y pieza más débil. Sin
+    datos de equipo -> promedio/débil en None, nunca inventados."""
+    counts = {"infantry": 0, "lancer": 0, "marksman": 0, None: 0}
+    levels, weakest = [], None
+    for hero in heroes or []:
+        counts[hero.get("troop") if hero.get("troop") in counts else None] += 1
+        for slot in GEAR_SLOTS:
+            piece = (hero.get("gear") or {}).get(slot)
+            lvl = _gear_int(_gear_level_of(piece)) if piece else None
+            if lvl is None:
+                continue
+            levels.append(lvl)
+            if weakest is None or lvl < weakest[2]:
+                weakest = (hero.get("name", "?"), slot, lvl)
+    return {"counts": counts,
+            "avg": round(sum(levels) / len(levels)) if levels else None,
+            "weakest": weakest, "pieces": len(levels)}
+
+
+def _arena_source_plain(data=None, player=None, lang: str = "es") -> str:
+    """Fuente/confianza en texto plano para dibujar dentro de la imagen
+    (sin marcas <t:...> de Discord)."""
+    labels = _SRC_LABELS.get(lang) or _SRC_LABELS["es"]
+    now = datetime.now(timezone.utc)
+    dt = _data_timestamp(data, player, now=now)
+    parts = ["Whiteout Stats"]
+    if dt is not None:
+        parts.append(dt.strftime("%Y-%m-%d %H:%M UTC"))
+        level = labels["high"] if (now - dt) <= timedelta(hours=1) \
+            else labels["medium"]
+    else:
+        parts.append("sin hora de escaneo")
+        level = labels["medium"]
+    fresh = data.get("fresh") if isinstance(data, dict) else None
+    if fresh is False:
+        parts.append(labels["stale"])
+        level = labels["medium"]
+    parts.append(labels["conf"].format(level=level))
+    return " · ".join(parts)
+
+
+def _arena_bg(img, W, H):
+    """Fondo negro con degradado, resplandor y marco naranja TKA."""
+    from PIL import ImageDraw
+    top, bottom = (5, 5, 8), (26, 14, 6)
+    px = img.load()
+    for yy in range(H):
+        t = yy / max(H - 1, 1)
+        c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        for xx in range(W):
+            px[xx, yy] = c
+    d = ImageDraw.Draw(img, "RGBA")
+    d.ellipse([W - 460, -300, W + 300, 460], fill=(255, 122, 0, 52))
+    d.ellipse([-340, H - 460, 420, H + 260], fill=(255, 90, 0, 36))
+    for i in range(7):
+        x = -200 + i * 230
+        d.line([(x, H), (x + 520, 0)], fill=(255, 140, 0, 18), width=26)
+    d.rounded_rectangle([16, 16, W - 17, H - 17], radius=36,
+                        outline=(255, 122, 0, 230), width=5)
+    d.rounded_rectangle([29, 29, W - 30, H - 30], radius=30,
+                        outline=(255, 176, 0, 100), width=2)
+    return d
+
+
+def _tka_logo_orange(size: int):
+    """Logo TKA recoloreado azul->naranja y fondo azul marino->negro,
+    para que reluzca sobre la tarjeta naranja/negro. None si falta."""
+    if not os.path.isfile(_CHIEF_LOGO):
+        return None
+    try:
+        from PIL import Image
+        logo = Image.open(_CHIEF_LOGO).convert("RGBA")
+        # Recorta el círculo (la imagen trae aire blanco alrededor).
+        bbox = logo.getbbox()
+        if bbox:
+            logo = logo.crop(bbox)
+        px = logo.load()
+        for yy in range(logo.height):
+            for xx in range(logo.width):
+                r, g, b, a = px[xx, yy]
+                if a < 10 or (r > 235 and g > 235 and b > 235):
+                    px[xx, yy] = (0, 0, 0, 0)  # blanco de fondo fuera
+                elif b > 90 and b > r + 30 and g > r + 10:
+                    # azules del logo -> naranjas, conservando brillo
+                    px[xx, yy] = (255, min(255, 90 + g // 2), 0, a)
+                elif b > 40 and r < 60 and g < 90:
+                    px[xx, yy] = (8, 8, 10, a)  # marino -> negro
+        h = max(1, int(logo.height * size / logo.width))
+        return logo.resize((size, h), Image.LANCZOS)
+    except Exception:
+        return None
+
+
+def _paste_cover(img, pic, x, y, w, h, radius=24):
+    """Pega una imagen recortada al centro (sin deformar) con esquinas
+    redondeadas, como los retratos de Oracle."""
+    from PIL import Image, ImageDraw, ImageOps
+    pic = ImageOps.fit(pic.convert("RGBA"), (w, h), Image.LANCZOS)
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, w - 1, h - 1], radius=radius, fill=255)
+    img.paste(pic, (x, y), mask)
+
+
+def _paste_icon_fit(img, icon, x, y, box):
+    """Icono real del juego centrado y lo más grande posible en su
+    casilla, recortando el aire transparente."""
+    from PIL import Image
+    icon = icon.convert("RGBA")
+    bbox = icon.getbbox()
+    if bbox:
+        icon = icon.crop(bbox)
+    scale = min(box / icon.width, box / icon.height)
+    nw, nh = max(1, int(icon.width * scale)), max(1, int(icon.height * scale))
+    icon = icon.resize((nw, nh), Image.LANCZOS)
+    img.paste(icon, (x + (box - nw) // 2, y + (box - nh) // 2), icon)
+
+
+def render_arena_card(heroes: list, player_line: str,
+                      labyrinth=None, lang: str = "es",
+                      source_line: str | None = None) -> bytes | None:
+    """Tarjeta Arena Lineup naranja/negro TKA (1200 px de ancho).
+
+    Opción B: franja resumen (composición por tropa, promedio de
+    equipo, punto débil), chip de tropa y número de posición por
+    héroe, barra de progreso de cada pieza hasta Nv. 100 y
+    fuente/confianza dentro de la imagen. Retratos e iconos son los
+    reales del juego; sin retrato va la inicial y sin pieza la
+    casilla gris, nunca se inventa nada. Sin héroes -> None."""
     heroes = [h for h in (heroes or []) if isinstance(h, dict)][:5]
     if not heroes:
         return None
@@ -2498,139 +2651,180 @@ def render_arena_card(heroes: list, player_line: str,
         return None
     _ensure_hero_portraits()
     _ensure_hero_gear_assets()
-    W, H = 1200, 1720
-    NAVY = (10, 24, 48)
-    LIGHT = (214, 231, 250)
-    BLUE = (0, 200, 255)
-    GOLD = (245, 179, 1)
-    ICE = (58, 130, 200)
-    img = Image.new("RGB", (W, H), NAVY)
-    d = _premium_bg(img, W, H)
-    _premium_panel(d, [42, 42, 1158, 212], radius=30)
+    ORANGE, AMBER = (255, 122, 0), (255, 176, 0)
+    INK, LIGHT = (10, 8, 6), (255, 226, 196)
+    W = 1200
+    H = 470 + len(heroes) * 292 + 84
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
 
-    # Cabecera
-    if os.path.isfile(_CHIEF_LOGO):
-        try:
-            logo = Image.open(_CHIEF_LOGO).convert("RGBA")
-            logo = logo.resize((120, 120), Image.LANCZOS)
-            img.paste(logo, (45, 28), logo)
-        except Exception:
-            pass
-    d.text((185, 48), _plain(_t(lang, "arena_img_title")),
-           font=_chief_card_font(52, True), fill="white")
-    d.text((60, 168), _fit_text(d, _plain(player_line), _chief_card_font(31, True), 1080), font=_chief_card_font(31, True),
-           fill=LIGHT)
+    # --- Cabecera: TKA reluciente ---
+    d.rounded_rectangle([42, 42, 1158, 228], radius=32,
+                        fill=(12, 10, 10, 232), outline=ORANGE, width=4)
+    logo = _tka_logo_orange(190)
+    if logo is not None:
+        img.paste(logo, (46, 46), logo)
+    # Resplandor del TKA grande.
+    for dx, dy in ((-3, 0), (3, 0), (0, -3), (0, 3), (-2, -2), (2, 2)):
+        d.text((252 + dx, 52 + dy), "TKA",
+               font=_chief_card_font(96, True), fill=(160, 60, 0))
+    d.text((252, 52), "TKA", font=_chief_card_font(96, True), fill=ORANGE)
+    d.text((512, 70), _plain(_t(lang, "arena_img_title")),
+           font=_chief_card_font(42, True), fill="white")
+    d.text((515, 126), "THE KINGS ASSEMBLE",
+           font=_chief_card_font(30, True), fill=AMBER)
+    d.text((60, 182),
+           _fit_text(d, _plain(player_line), _chief_card_font(28, True), 1090),
+           font=_chief_card_font(28, True), fill=LIGHT)
     if labyrinth is not None:
-        d.rounded_rectangle([860, 58, 1138, 150], radius=20,
-                            fill=(8, 28, 58, 235), outline=GOLD, width=4)
-        d.text((999, 66), _plain(_t(lang, "f_labyrinth")),
-               font=_chief_card_font(26, True), fill=LIGHT, anchor="ma")
-        d.text((999, 98), _num(labyrinth),
-               font=_chief_card_font(40, True), fill="white", anchor="ma")
+        d.rounded_rectangle([902, 58, 1138, 162], radius=20,
+                            fill=(24, 14, 4, 240), outline=AMBER, width=4)
+        d.text((1020, 66), _plain(_t(lang, "f_labyrinth")),
+               font=_chief_card_font(25, True), fill=LIGHT, anchor="ma")
+        d.text((1020, 98), _num(labyrinth),
+               font=_chief_card_font(42, True), fill=ORANGE, anchor="ma")
 
-    # Filas de héroe
-    y = 232
-    for hero in heroes:
-        _premium_panel(d, [42, y - 8, 1158, y + 248], radius=28,
-                       fill=(10, 30, 62, 205))
+    # --- Franja resumen + fuente dentro de la imagen ---
+    summary = _arena_summary(heroes, lang)
+    labels = _TROOP_LABELS.get(lang) or _TROOP_LABELS["es"]
+    comp = " • ".join(
+        f"{summary['counts'][t]} {labels[t].title()}"
+        for t in ("infantry", "lancer", "marksman")
+        if summary["counts"][t])
+    if summary["counts"][None]:
+        comp = (comp + " • " if comp else "") + \
+            f"{summary['counts'][None]} {labels[None].title()}"
+    avg = summary["avg"]
+    line1 = comp + (f"  |  Prom. equipo Nv. {avg}" if avg is not None else "")
+    weak = summary["weakest"]
+    slot_labels = _GEAR_LABELS_I18N.get(lang) or _GEAR_LABELS_I18N["es"]
+    line2 = ""
+    if weak:
+        line2 = (f"Débil: {slot_labels.get(weak[1], weak[1])} "
+                 f"{_plain(weak[0])} Nv. {weak[2]}")
+    src = _plain(source_line) if source_line else \
+        "Fuente: Whiteout Stats"
+    line2 = f"{line2}  •  {src}" if line2 else src
+    d.rounded_rectangle([42, 244, 1158, 356], radius=26,
+                        fill=(20, 12, 4, 232), outline=AMBER, width=3)
+    d.text((66, 258), _fit_text(d, line1, _chief_card_font(30, True), 1070),
+           font=_chief_card_font(30, True), fill="white")
+    d.text((66, 308), _fit_text(d, line2, _chief_card_font(24, True), 1070),
+           font=_chief_card_font(24, True), fill=LIGHT)
+
+    # --- Filas de héroe ---
+    y = 372
+    for idx, hero in enumerate(heroes):
+        d.rounded_rectangle([42, y, 1158, y + 276], radius=28,
+                            fill=(14, 11, 10, 222),
+                            outline=(255, 122, 0, 150), width=3)
         name = _plain(hero.get("name", "?"))
-        # Retrato 200x200 (o inicial si no hay archivo).
-        px, py, ps = 40, y + 25, 200
+        px, py, ps = 62, y + 28, 220
         portrait = _hero_portrait_path(hero.get("name"))
         pasted = False
         if portrait:
             try:
-                pic = Image.open(portrait).convert("RGBA")
-                pic = pic.resize((ps, ps), Image.LANCZOS)
-                mask = Image.new("L", (ps, ps), 0)
-                md = ImageDraw.Draw(mask)
-                md.rounded_rectangle([0, 0, ps - 1, ps - 1], radius=24, fill=255)
-                img.paste(pic, (px, py), mask)
+                _paste_cover(img, Image.open(portrait), px, py, ps, ps)
                 pasted = True
             except Exception:
                 pasted = False
         if not pasted:
             d.rounded_rectangle([px, py, px + ps - 1, py + ps - 1],
-                                radius=24, fill=(24, 60, 110))
-            initial = (name[:1] or "?").upper()
-            d.text((px + ps // 2, py + ps // 2 - 70),
-                   initial, font=_chief_card_font(110, True),
-                   fill=LIGHT, anchor="ma")
+                                radius=24, fill=(52, 30, 10))
+            d.text((px + ps // 2, py + ps // 2 - 72),
+                   (name[:1] or "?").upper(),
+                   font=_chief_card_font(120, True), fill=AMBER, anchor="ma")
         d.rounded_rectangle([px, py, px + ps - 1, py + ps - 1],
-                            radius=24, outline=BLUE, width=4)
-        # Nombre y línea de nivel/estrellas/habilidades.
-        d.text((265, y + 4), _fit_text(d, name, _chief_card_font(40, True), 880),
-               font=_chief_card_font(40, True), fill="white")
+                            radius=24, outline=ORANGE, width=5)
+        # Número de posición.
+        cx, cy = px + ps - 6, py + 6
+        d.ellipse([cx - 30, cy - 30, cx + 30, cy + 30],
+                  fill=ORANGE, outline="white", width=4)
+        d.text((cx, cy - 24), str(idx + 1),
+               font=_chief_card_font(38, True), fill=INK, anchor="ma")
+        # Nombre, chip de tropa y línea de nivel.
+        troop = hero.get("troop") if hero.get("troop") in _TROOP_CHIP else None
+        chip_text = labels[troop]
+        chip_font = _chief_card_font(27, True)
+        chip_w = int(d.textlength(chip_text, font=chip_font)) + 44
+        chip_x = 1132 - chip_w
+        d.rounded_rectangle([chip_x, y + 22, 1132, y + 72], radius=25,
+                            fill=_TROOP_CHIP[troop])
+        d.text(((chip_x + 1132) // 2, y + 31), chip_text,
+               font=chip_font, fill="white", anchor="ma")
+        d.text((308, y + 16),
+               _fit_text(d, name, _chief_card_font(44, True),
+                         chip_x - 330),
+               font=_chief_card_font(44, True), fill="white")
         line = (f"{_t(lang, 'lvl_abbr')} {hero.get('level', '—')}  •  "
                 f"{hero.get('stars', '—')}★  •  "
                 f"{_t(lang, 'skills_label')} {hero.get('skills', '—')}")
-        d.text((265, y + 58), _plain(line), font=_chief_card_font(32, True),
-               fill=LIGHT)
-        # 5 casillas de equipo con su nivel, mejora y calidad.
+        d.text((308, y + 76), _plain(line),
+               font=_chief_card_font(33, True), fill=LIGHT)
+        # 5 casillas reales + barra hasta Nv. 100.
         gear = hero.get("gear") or {}
         for i, slot in enumerate(GEAR_SLOTS):
-            tx = 265 + i * 168
-            ty = y + 100
-            ts = 150
+            tx, ty, ts = 308 + i * 168, y + 122, 150
             piece = gear.get(slot)
-            if piece is None:
-                d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
-                                    radius=20, fill=(160, 170, 185),
-                                    outline=(120, 130, 145), width=4)
-                d.text((tx + ts // 2, ty + ts // 2 - 22), "—",
-                       font=_chief_card_font(40, True), fill=(70, 80, 95),
-                       anchor="ma")
-                continue
-            level = _gear_level_of(piece)
+            level = _gear_int(_gear_level_of(piece)) if piece else None
             if level is None:
                 d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
-                                    radius=20, fill=(160, 170, 185),
-                                    outline=(120, 130, 145), width=4)
-                d.text((tx + ts // 2, ty + ts // 2 - 22), "—",
-                       font=_chief_card_font(40, True), fill=(70, 80, 95),
-                       anchor="ma")
+                                    radius=20, fill=(70, 66, 62),
+                                    outline=(110, 104, 98), width=4)
+                d.text((tx + ts // 2, ty + ts // 2 - 24), "—",
+                       font=_chief_card_font(42, True),
+                       fill=(200, 194, 186), anchor="ma")
                 continue
-            # Fondo por calidad (el arma exclusiva siempre azul-hielo).
-            bg = ICE if slot == "weapon" else _gear_tile_bg(piece)
+            bg = (150, 62, 0) if slot == "weapon" else _gear_tile_bg(piece)
             d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
-                                radius=20, fill=bg, outline=BLUE, width=4)
+                                radius=20, fill=bg, outline=ORANGE, width=4)
             icon_path = _hero_gear_icon_path(
                 slot, hero.get("name"), hero.get("troop"))
+            drawn = False
             if icon_path:
                 try:
-                    icon = Image.open(icon_path).convert("RGBA")
-                    icon = icon.resize((104, 104), Image.LANCZOS)
-                    img.paste(icon, (tx + 23, ty + 8), icon)
+                    _paste_icon_fit(img, Image.open(icon_path),
+                                    tx + 13, ty + 4, 124)
+                    drawn = True
                 except Exception:
-                    icon_path = None
-            if not icon_path:
+                    drawn = False
+            if not drawn:
                 _draw_hero_gear_glyph(d, slot, tx + 23, ty + 8, 104,
-                                      (235, 242, 250))
-            # Insignia de mejora (+N) arriba a la derecha, como Oracle
-            # (solo en las 4 piezas genéricas, no en el arma).
+                                      (255, 240, 224))
             enh = piece.get("enhancement_level") \
                 if isinstance(piece, dict) else None
             if enh is not None and slot != "weapon":
-                text = str(enh)
+                text = f"+{enh}" if isinstance(enh, int) and enh >= 0 \
+                    else str(enh)
                 bfont = _chief_card_font(24, True)
                 tw = d.textbbox((0, 0), text, font=bfont)[2]
                 bw, bh = tw + 16, 34
                 bx2, by1 = tx + ts - 6, ty + 6
-                bx1 = bx2 - bw
-                d.rounded_rectangle([bx1, by1, bx2, by1 + bh],
-                                    radius=14, fill=(245, 245, 245))
-                d.text(((bx1 + bx2) // 2, by1 + 3), text,
-                       font=bfont, fill=NAVY, anchor="ma")
+                d.rounded_rectangle([bx2 - bw, by1, bx2, by1 + bh],
+                                    radius=14, fill=(255, 248, 240))
+                d.text((bx2 - bw // 2, by1 + 3), text,
+                       font=bfont, fill=INK, anchor="ma")
             d.rounded_rectangle([tx + 4, ty + 106, tx + ts - 5, ty + ts - 5],
-                                radius=12, fill=NAVY)
+                                radius=12, fill=INK)
             d.text((tx + ts // 2, ty + 112),
                    f"{_t(lang, 'lvl_abbr')} {level}",
                    font=_chief_card_font(30, True), fill="white", anchor="ma")
-        y += 272
+            # Barra de progreso hasta Nv. 100 (tope visual, nivel real
+            # ya va escrito en la casilla).
+            bar_y = ty + ts + 8
+            d.rounded_rectangle([tx, bar_y, tx + ts - 1, bar_y + 14],
+                                radius=7, fill=(52, 44, 38))
+            frac = max(0.0, min(1.0, level / 100))
+            if frac > 0:
+                fill = (46, 204, 113) if level >= 90 else \
+                    ORANGE if level >= 70 else (230, 57, 70)
+                d.rounded_rectangle(
+                    [tx, bar_y, tx + max(14, int(ts * frac)) - 1, bar_y + 14],
+                    radius=7, fill=fill)
+        y += 292
 
-    d.text((60, H - 58), "TKA BOT  •  The Kings Assemble",
-           font=_chief_card_font(32, True), fill=GOLD)
-
+    d.text((60, H - 66), "TKA  •  The Kings Assemble  •  Arena Lineup",
+           font=_chief_card_font(34, True), fill=ORANGE)
     import io
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -6246,7 +6440,8 @@ class TkaOracle(commands.Cog):
             try:
                 png = await asyncio.to_thread(
                     render_arena_card, heroes,
-                    _gear_player_line(p, fid), lab, lang)
+                    _gear_player_line(p, fid), lab, lang,
+                    _arena_source_plain(last_data, p, lang))
             except Exception as exc:
                 logger.warning("TKA Oracle: no se pudo dibujar la arena: %s", exc)
                 png = None
