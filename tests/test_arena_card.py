@@ -43,3 +43,19 @@ def test_render_png_orange_black():
 
 def test_render_no_heroes():
     assert render_arena_card([], "x") is None
+
+
+def test_all_hero_assets_present():
+    import os
+    import zipfile
+    root = os.path.join(os.path.dirname(__file__), "..", "assets")
+    portraits = zipfile.ZipFile(
+        os.path.join(root, "hero-portraits.zip")).namelist()
+    gear = zipfile.ZipFile(os.path.join(root, "hero-gear.zip")).namelist()
+    assert len(portraits) == 71
+    assert "mia.webp" in portraits and "balor.webp" in portraits
+    exclusive = [n for n in gear if n.startswith("exclusive-")]
+    assert len(exclusive) == 58
+    for slug in ("mia", "gatot", "eleonora", "dominic", "eleanor",
+                 "balor", "luca", "aurora"):
+        assert f"exclusive-{slug}.png" in gear

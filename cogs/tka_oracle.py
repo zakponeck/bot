@@ -1601,9 +1601,22 @@ def _parse_hero_gear(hero: dict) -> dict:
     return gear
 
 
-# Clase conocida de héroes Gen 8-19 (guía de héroes verificada); solo
-# respaldo si la API no trae la clase en el héroe ni en su equipo.
+# Clase conocida de TODOS los héroes (71, Gen 1-19 + épicos/raros,
+# guía verificada 2026-12-29); solo respaldo si la API no trae la
+# clase en el héroe ni en su equipo.
 _HERO_TROOP_KNOWN = {
+    "jeronimo": "infantry", "natalia": "infantry", "molly": "lancer",
+    "zinman": "marksman", "flint": "infantry", "philly": "lancer",
+    "alonso": "marksman", "logan": "infantry", "mia": "lancer",
+    "greg": "marksman", "ahmose": "infantry", "reina": "lancer",
+    "lynn": "marksman", "hector": "infantry", "norah": "lancer",
+    "gwen": "marksman", "wu ming": "infantry", "renee": "lancer",
+    "wayne": "marksman", "edith": "infantry", "gordon": "lancer",
+    "bradley": "marksman", "sergey": "infantry", "jessie": "lancer",
+    "patrick": "lancer", "lumak bokan": "lancer",
+    "ling xue": "lancer", "bahiti": "marksman", "gina": "marksman",
+    "jasser": "marksman", "seo-yoon": "marksman", "smith": "infantry",
+    "eugene": "infantry", "charlie": "lancer", "cloris": "marksman",
     "gatot": "infantry", "sonya": "lancer", "hendrik": "marksman",
     "magnus": "infantry", "fred": "lancer", "xura": "marksman",
     "gregory": "infantry", "freya": "lancer", "blanchette": "marksman",
@@ -2139,8 +2152,8 @@ _CHIEF_LOGO = os.path.join(
 _CHIEF_GEAR_ZIP = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), os.pardir,
     "assets", "chief-gear.zip")
-# Retratos de héroes para la tarjeta /arena (imagen): 33 retratos de la
-# guía de héroes (Gen 8-18; Gen 19 Balor/Luca/Aurora no tiene retrato).
+# Retratos de héroes para la tarjeta /arena (imagen): 71 retratos de la
+# guía de héroes (todos: Gen 1-19 + épicos/raros, incl. Mia).
 # Igual que el equipo de gobernador: el zip es lo que se sube a GitHub
 # y el render lo extrae si falta la carpeta (ver
 # _ensure_hero_portraits); sin retrato, la casilla lleva la inicial.
@@ -2154,8 +2167,8 @@ _HERO_PORTRAITS_ZIP = os.path.join(
 # juego (gacha-data.com, 1 dic 2026) en assets/hero-gear/: las 4 piezas
 # genéricas en calidad 5 por clase (goggles/gauntlets/belt/boots-
 # <infantry|lancer|marksman>-5.png) y el arma exclusiva de cada héroe
-# legendario (exclusive-<heroe>.png, 51 héroes; sin archivo para Gen 19
-# Balor/Luca/Aurora, Gatot, Eleonora, Dominic o Eleanor). Whiteout
+# legendario (exclusive-<heroe>.png, 58 héroes míticos Gen 1-19;
+# épicos/raros no tienen equipo exclusivo en el juego). Whiteout
 # Stats solo da el NIVEL del equipo, no la calidad: se usa siempre la
 # calidad 5. Sin clase conocida se usa Infantería; sin icono de archivo
 # el render dibuja un glifo simple con PIL (ver
@@ -2284,20 +2297,20 @@ def _ensure_hero_portraits() -> bool:
     assets/hero-portraits.zip, lo extrae ahí. Nunca levanta una
     excepción: si no hay zip o falla, devuelve False y el render usa
     iniciales en vez de retratos."""
-    try:
-        if os.path.isdir(_HERO_PORTRAITS_DIR) and any(
-                f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
-                for f in os.listdir(_HERO_PORTRAITS_DIR)):
-            return True
-    except Exception:
-        pass
     if not os.path.isfile(_HERO_PORTRAITS_ZIP):
-        return False
+        return os.path.isdir(_HERO_PORTRAITS_DIR) and any(
+            f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+            for f in os.listdir(_HERO_PORTRAITS_DIR))
     try:
         import zipfile
         os.makedirs(_HERO_PORTRAITS_DIR, exist_ok=True)
         with zipfile.ZipFile(_HERO_PORTRAITS_ZIP) as zf:
-            zf.extractall(_HERO_PORTRAITS_DIR)
+            # Extrae también los que falten si la carpeta ya existía
+            # de una versión anterior (p. ej. Mia en mini-2).
+            for name in zf.namelist():
+                if not os.path.isfile(
+                        os.path.join(_HERO_PORTRAITS_DIR, name)):
+                    zf.extract(name, _HERO_PORTRAITS_DIR)
         return any(f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
                    for f in os.listdir(_HERO_PORTRAITS_DIR))
     except Exception:
@@ -2309,10 +2322,10 @@ def _ensure_hero_portraits() -> bool:
 
 def _hero_portrait_path(name) -> str | None:
     """Ruta del retrato de un héroe por su nombre ("Gatot" ->
-    assets/hero-portraits/gatot.webp). Sin archivo (p. ej. Gen 19
-    Balor/Luca/Aurora, sin retrato) -> None: la casilla lleva la
+    assets/hero-portraits/gatot.webp). Sin archivo (héroe futuro
+    sin retrato todavía) -> None: la casilla lleva la
     inicial, nunca se inventa un retrato."""
-    stem = str(name or "").strip().lower()
+    stem = _hero_slug(name)
     if not stem or not os.path.isdir(_HERO_PORTRAITS_DIR):
         return None
     try:
@@ -2329,9 +2342,9 @@ def _hero_portrait_path(name) -> str | None:
 # Iconos REALES del juego (gacha-data.com, 1 dic 2026): las 4 piezas
 # genéricas en calidad 5 por clase (goggles/gauntlets/belt/boots-
 # <infantry|lancer|marksman>-5.png) y el arma exclusiva de cada héroe
-# legendario (exclusive-<heroe>.png, 51 héroes). Si la clase del héroe
+# legendario (exclusive-<heroe>.png, 58 héroes). Si la clase del héroe
 # no viene en los datos se usa Infantería; sin arma exclusiva conocida
-# (Gen 19, Eleonora, Dominic, Eleanor) el hueco de arma dibuja el
+# (épicos/raros, sin exclusivo en el juego) el hueco dibuja el
 # glifo con PIL, nunca un icono inventado. Los nombres viejos
 # (weapon.png, sword.png...) se conservan como respaldo, por si los
 # iconos generados con Gemini llegan con ese nombre.
@@ -2363,20 +2376,16 @@ def _ensure_hero_gear_assets() -> bool:
     lleva los 5 iconos en su nivel superior). Nunca levanta una
     excepción: si no hay zip, está corrupto o la extracción falla,
     devuelve False y el render dibuja los glifos con PIL."""
-    try:
-        if os.path.isdir(_HERO_GEAR_DIR) and any(
-                f.endswith(".png")
-                for f in os.listdir(_HERO_GEAR_DIR)):
-            return True
-    except Exception:
-        pass
     if not os.path.isfile(_HERO_GEAR_ZIP):
-        return False
+        return os.path.isdir(_HERO_GEAR_DIR) and any(
+            f.endswith(".png") for f in os.listdir(_HERO_GEAR_DIR))
     try:
         import zipfile
         os.makedirs(_HERO_GEAR_DIR, exist_ok=True)
         with zipfile.ZipFile(_HERO_GEAR_ZIP) as zf:
-            zf.extractall(_HERO_GEAR_DIR)
+            for name in zf.namelist():
+                if not os.path.isfile(os.path.join(_HERO_GEAR_DIR, name)):
+                    zf.extract(name, _HERO_GEAR_DIR)
         return any(f.endswith(".png")
                    for f in os.listdir(_HERO_GEAR_DIR))
     except Exception:
