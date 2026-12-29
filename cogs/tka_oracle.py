@@ -3630,8 +3630,67 @@ PLAYER_MENU_PAGES = (
 )
 
 
+def _board_rank(player, *names):
+    """(valor, rango estado) de ranks/leaderboards; (None, None) si no."""
+    ranks = player.get("ranks") if isinstance(player.get("ranks"), dict) else {}
+    for name in names:
+        v = _ci_get(ranks, name)
+        r = _ci_get(ranks, name + "_rank")
+        if r is None and name == "migrant_score":
+            r = _ci_get(ranks, "migrant_rank")
+        if v is not None or r is not None:
+            return v, r
+    boards = ranks.get("leaderboards") or player.get("leaderboards") or []
+    if isinstance(boards, list):
+        wanted = {n.lower().replace("_", " ") for n in names}
+        for row in boards:
+            if not isinstance(row, dict):
+                continue
+            label = str(row.get("name") or row.get("key") or "").lower()
+            if label in wanted or label.replace(" ", "_") in names:
+                return row.get("value"), row.get("state_rank") or row.get("rank")
+    return None, None
+
+
+def _wide_header(d, img, name, tag, sub, avatar_bytes, badge="TKA BOT"):
+    """Cabecera ancha estilo Oracle: foto redonda grande + nombre."""
+    ORANGE, AMBER, LIGHT = (255, 122, 0), (255, 176, 0), (255, 226, 196)
+    ax, ay, asz = 56, 52, 150
+    pasted = False
+    if avatar_bytes:
+        try:
+            import io as _io
+            from PIL import Image
+            _paste_cover(img, Image.open(_io.BytesIO(avatar_bytes)),
+                         ax, ay, asz, asz, radius=75)
+            pasted = True
+        except Exception:
+            pasted = False
+    if not pasted:
+        d.ellipse([ax, ay, ax + asz - 1, ay + asz - 1], fill=(52, 30, 10),
+                  outline=ORANGE, width=5)
+        d.text((ax + asz // 2, ay + 34), (_plain(name)[:1] or "?").upper(),
+               font=_chief_card_font(78, True), fill=AMBER, anchor="ma")
+    else:
+        d.ellipse([ax, ay, ax + asz - 1, ay + asz - 1],
+                  outline=ORANGE, width=5)
+    title = _plain(name) + (f"  [{tag}]" if tag and tag != "—" else "")
+    d.text((238, 58), _fit_text(d, title, _chief_card_font(58, True), 1050),
+           font=_chief_card_font(58, True), fill="white")
+    d.text((238, 138), _fit_text(d, _plain(sub), _chief_card_font(28, True), 1250),
+           font=_chief_card_font(28, True), fill=LIGHT)
+    d.rounded_rectangle([1330, 56, 1544, 116], radius=30,
+                        fill=(52, 30, 10), outline=ORANGE, width=3)
+    d.text((1437, 70), badge, font=_chief_card_font(28, True),
+           fill=AMBER, anchor="ma")
+
+
 def render_overview_card(player, data, fid, avatar_bytes=None) -> bytes | None:
-    """Overview estilo Oracle, naranja/negro, pie TKA BOT."""
+    """Overview ANCHO estilo Oracle (primero al abrir /perfil), TKA.
+
+    Foto grande, nombre+[TAG], Chief ID/R/VIP y fila de stats con
+    rango de estado. Sin Prep Rating/Crowns/global: no salen gratis.
+    """
     try:
         from PIL import Image
     except Exception:
@@ -3642,43 +3701,150 @@ def render_overview_card(player, data, fid, avatar_bytes=None) -> bytes | None:
     lab = _labyrinth_score(player, data or {})
     transfer = _ci_get(ranks, "migrant_score", "transfer_score")
     office = _player_office(player)
-    W, H = 1200, 900
+    kid = player.get("kid", "—")
+    W, H = 1600, 640
     img = Image.new("RGB", (W, H), (5, 5, 8))
     d = _arena_bg(img, W, H)
     name = player.get("nick_name") or "Jugador"
-    _tablas_header(d, img, "OVERVIEW", name,
-                   (("STATE", player.get("kid", "—")),), avatar_bytes)
-    sub = (f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}"
-           f"  •  FID {player.get('fid', fid)}"
-           + (f"  •  {office}" if office else ""))
-    d.text((176, 140), _fit_text(d, _plain(sub), _chief_card_font(26, True), 960),
-           font=_chief_card_font(26, True), fill=(255, 226, 196))
+    sub = (f"Chief ID {player.get('fid', fid)}"
+           + (f"  •  {office} of {alliance.get('name', '')}" if office
+              else f"  •  {alliance.get('name', '')}")
+           + f"  •  VIP {_plain(_vip_text(player.get('vip'))) or '—'}"
+           + f"  •  State {kid}")
+    _wide_header(d, img, name, alliance.get("abbr", "—"), sub, avatar_bytes)
+    d.line([(56, 238), (W - 56, 238)], fill=(255, 122, 0, 140), width=3)
+    def rank_line(*names):
+        _v, r = _board_rank(player, *names)
+        return f"#{r} · S{kid}" if r else "—"
+    island_v, island_r = _board_rank(player, "island_prosperity")
     stats = [
-        ("POWER", _power(player.get("power"))),
-        ("KILLS", _power(player.get("kills"))),
-        ("FURNACE", _furnace(player.get("furnace_level"))),
-        ("VIP", _plain(_vip_text(player.get("vip"))) or "—"),
-        ("LABYRINTH", _num(lab) if lab is not None else "—"),
+        ("POWER", _power(player.get("power")), rank_line("power", "personal_power")),
+        ("KILLS", _power(player.get("kills")), rank_line("kills", "kill_count")),
+        ("FURNACE", _furnace(player.get("furnace_level")),
+         rank_line("furnace_level", "furnace")),
+        ("LABYRINTH", _num(lab) if lab is not None else "—",
+         rank_line("labyrinth")),
         ("TRANSFER SCORE",
-         _num(transfer) if isinstance(transfer, (int, float)) else "—"),
-        ("COORDS", _plain(_coords(player)) or "—"),
-        ("SHIELD", _plain(_shield_text(player)) or "—"),
-        ("ALLIANCE", f"[{alliance.get('abbr', '—')}]"),
+         _num(transfer) if isinstance(transfer, (int, float)) else "—",
+         rank_line("migrant_score", "transfer_score")),
+        ("ISLAND", _num(island_v) if isinstance(island_v, (int, float)) else "—",
+         f"#{island_r} · S{kid}" if island_r else "Prosperity"),
     ]
-    for i, (label, value) in enumerate(stats):
-        x = 42 + (i % 3) * 378
-        y = 210 + (i // 3) * 190
-        d.rounded_rectangle([x, y, x + 356, y + 168], radius=28,
-                            fill=(14, 11, 10, 222),
-                            outline=(255, 122, 0, 170), width=3)
-        d.text((x + 28, y + 22), label, font=_chief_card_font(24, True),
+    for i, (label, value, sub2) in enumerate(stats):
+        x = 56 + i * 252
+        d.text((x, 278), label, font=_chief_card_font(23, True),
                fill=(255, 176, 0))
-        size = 46 if len(str(value)) <= 10 else 34
-        d.text((x + 28, y + 66),
-               _fit_text(d, str(value), _chief_card_font(size, True), 300),
+        size = 52 if len(str(value)) <= 6 else 42
+        d.text((x, 322), _fit_text(d, str(value), _chief_card_font(size, True), 238),
                font=_chief_card_font(size, True), fill="white")
-    _tablas_footer(d, W, H, "Whiteout Stats (gratis), puede llevar "
-                            "~1 h de retraso")
+        d.text((x, 402), sub2, font=_chief_card_font(24, True),
+               fill=(255, 226, 196))
+    d.text((56, 478), _fit_text(
+        d, _plain(f"Coords {_coords(player)}  •  Shield: "
+                  f"{_shield_text(player)}"),
+        _chief_card_font(26, True), 1480),
+        font=_chief_card_font(26, True), fill=(255, 176, 0))
+    _tablas_footer(d, W, H, "Whiteout Stats gratis • sin pago")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_location_card(player, data, fid, avatar_bytes=None) -> bytes | None:
+    """Locate on map estilo Oracle: coords, escudo y estado.
+
+    War-lock/wall integrity no vienen en la API gratis: salen —.
+    Es foto del último escaneo, no seguimiento en vivo.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    player = player if isinstance(player, dict) else {}
+    alliance = _alliance_dict(player)
+    kid = player.get("kid", "—")
+    W, H = 1600, 640
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    name = player.get("nick_name") or "Jugador"
+    sub = (f"Chief ID {player.get('fid', fid)}  •  State {kid}  •  "
+           f"{_furnace(player.get('furnace_level'))}  •  "
+           f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}")
+    _wide_header(d, img, name, alliance.get("abbr", "—"), sub,
+                 avatar_bytes, badge="MAPA")
+    shield = _plain(_shield_text(player))
+    state = _shield_state(player)[0]
+    if state == "unknown":
+        shield_v, status = "Sin datos", "Sin escanear"
+    elif state == "on":
+        shield_v, status = "Up", "Protected"
+    else:
+        shield_v, status = "Down", "Exposed"
+    # Pin de mapa dibujado (sin emoji: PIL no trae glifos).
+    d.ellipse([86, 292, 146, 352], fill=(255, 122, 0))
+    d.polygon([(96, 338), (136, 338), (116, 392)], fill=(255, 122, 0))
+    d.ellipse([104, 310, 128, 334], fill=(5, 5, 8))
+    d.text((176, 278), "MAP LOCATION", font=_chief_card_font(24, True),
+           fill=(255, 176, 0))
+    d.text((176, 322), _plain(_coords(player)),
+           font=_chief_card_font(72, True), fill="white")
+    cols = [("SHIELD", shield_v), ("WAR-LOCK", "—"),
+            ("STATUS", status), ("WALL", "—")]
+    for i, (label, value) in enumerate(cols):
+        x = 760 + i * 205
+        d.text((x, 278), label, font=_chief_card_font(23, True),
+               fill=(255, 176, 0))
+        color = (255, 90, 60) if value in ("Down", "Exposed") else "white"
+        d.text((x, 322), value, font=_chief_card_font(40, True), fill=color)
+    d.text((56, 478), _fit_text(d, _plain(shield), _chief_card_font(26, True), 1480),
+           font=_chief_card_font(26, True), fill=(255, 226, 196))
+    _tablas_footer(d, W, H, "Último escaneo, no en vivo")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_island_card(player, data, fid, avatar_bytes=None) -> bytes | None:
+    """Isla honesta: prosperidad sí (gratis); imagen/layout no.
+
+    La API gratis documentada solo trae island_prosperity en boards;
+    no hay endpoint de imagen de isla (Oracle la genera con cola y
+    suscriptores primero). No se inventa una isla.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    player = player if isinstance(player, dict) else {}
+    alliance = _alliance_dict(player)
+    kid = player.get("kid", "—")
+    W, H = 1600, 640
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    name = player.get("nick_name") or "Jugador"
+    sub = f"Chief ID {player.get('fid', fid)}  •  State {kid}  •  Island"
+    _wide_header(d, img, name, alliance.get("abbr", "—"), sub,
+                 avatar_bytes, badge="ISLA")
+    value, rank = _board_rank(player, "island_prosperity")
+    d.text((56, 278), "ISLAND PROSPERITY", font=_chief_card_font(26, True),
+           fill=(255, 176, 0))
+    d.text((56, 330), _num(value) if isinstance(value, (int, float)) else "—",
+           font=_chief_card_font(84, True), fill="white")
+    d.text((56, 446), f"#{rank} · S{kid}" if rank else "Sin rango en la copia gratis",
+           font=_chief_card_font(30, True), fill=(255, 226, 196))
+    d.rounded_rectangle([760, 268, 1544, 478], radius=28,
+                        fill=(14, 11, 10, 222),
+                        outline=(255, 122, 0, 170), width=3)
+    lines = ["Imagen de la isla: no disponible gratis.",
+             "La API solo da la prosperidad;",
+             "el layout/instalaciones no vienen",
+             "en ningún endpoint documentado."]
+    for i, line in enumerate(lines):
+        d.text((796, 300 + i * 44), line,
+               font=_chief_card_font(28, True), fill="white")
+    _tablas_footer(d, W, H, "Whiteout Stats gratis • isla sin inventar")
     import io
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -6110,10 +6276,30 @@ class _PlayerMenuView(discord.ui.View):
             ], row=0)
         select.callback = self._on_select
         self.add_item(select)
+        # Botones estilo Oracle bajo la tarjeta: estado, alianza,
+        # mapa e isla. Sin pago; mapa/isla usan datos ya pedidos.
+        p = ctx.get("player") or {}
+        alliance = _alliance_dict(p)
+        buttons = [
+            (f"S{p.get('kid', '—')}", "state"),
+            (f"[{alliance.get('abbr', '—')}] Alliance", "alliance"),
+            ("Locate on map", "map"),
+            ("Island", "island"),
+        ]
+        for label, action in buttons:
+            b = discord.ui.Button(
+                label=label[:80], style=discord.ButtonStyle.secondary, row=1)
+            b.callback = self._make_button(action)
+            self.add_item(b)
         btn = discord.ui.Button(
-            label="🔄 Refrescar", style=discord.ButtonStyle.primary, row=1)
+            label="🔄 Refrescar", style=discord.ButtonStyle.primary, row=2)
         btn.callback = self._on_refresh
         self.add_item(btn)
+
+    def _make_button(self, action):
+        async def _cb(interaction: discord.Interaction):
+            await self.cog._perfil_button(interaction, self, action)
+        return _cb
 
     async def _on_select(self, interaction: discord.Interaction):
         page = interaction.data["values"][0]
@@ -7550,6 +7736,12 @@ class TkaOracle(commands.Cog):
                     _redemption_summary, fid)
                 return await asyncio.to_thread(
                     render_redemptions_card, name, summary, avatar)
+            if page == "map":
+                return await asyncio.to_thread(
+                    render_location_card, p, ctx["data"], fid, avatar)
+            if page == "island":
+                return await asyncio.to_thread(
+                    render_island_card, p, ctx["data"], fid, avatar)
             return await asyncio.to_thread(
                 render_overview_card, p, ctx["data"], fid, avatar)
         except Exception as exc:
@@ -7573,6 +7765,52 @@ class TkaOracle(commands.Cog):
         await interaction.edit_original_response(
             content=self._perfil_caption(view.ctx),
             attachments=[file], view=new_view)
+
+    async def _perfil_button(self, interaction, view, action):
+        """Botones Oracle: S<estado> / [TAG] Alliance / mapa / isla."""
+        ctx = view.ctx
+        p = ctx["player"]
+        if action in ("map", "island"):
+            await self._perfil_show(interaction, view, action)
+            return
+        await interaction.response.defer(ephemeral=True)
+        if action == "state":
+            status, data = await self._get(f"/states/{p.get('kid')}")
+            st = (data.get("state") if isinstance(data, dict) else None) or {}
+            if status != 200 or not st:
+                await interaction.followup.send(
+                    "No pude leer ese estado ahora (API gratis).",
+                    ephemeral=True)
+                return
+            embed = _card(f"Estado {p.get('kid')}")
+            _field(embed, "Jugadores", _num(st.get("player_count")))
+            _field(embed, "Alianzas", _num(st.get("alliance_count")))
+            _field(embed, "Poder", _power(st.get("power")))
+            _field(embed, "Activos 30d", _num(st.get("active_30d")))
+            embed.color = 0xFF7A00
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+        alliance = _alliance_dict(p)
+        tag = alliance.get("abbr")
+        if not tag:
+            await interaction.followup.send(
+                "Sin alianza escaneada para este jugador.", ephemeral=True)
+            return
+        status, data = await self._get(
+            f"/alliances/{p.get('kid')}/{tag}", {"include": "info"})
+        al = (data.get("alliance") if isinstance(data, dict) else None) or {}
+        if status != 200 or not al:
+            await interaction.followup.send(
+                "No pude leer esa alianza ahora (API gratis).",
+                ephemeral=True)
+            return
+        embed = _card(f"[{al.get('abbr', tag)}] {al.get('name', '')}")
+        _field(embed, "Poder", _power(al.get("power")))
+        _field(embed, "Miembros", _num(al.get("count")))
+        _field(embed, "Líder", al.get("leader_name") or "—")
+        _field(embed, "Rank poder", al.get("power_rank") or "—")
+        embed.color = 0xFF7A00
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     async def _perfil_refresh(self, interaction, view):
         ctx = view.ctx

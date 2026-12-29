@@ -7,6 +7,7 @@ from PIL import Image
 from cogs.tka_oracle import (
     PLAYER_MENU_PAGES, _PlayerMenuView, _avatar_candidates, _valid_avatar_bytes,
     _progression_rows, _redemption_summary,
+    render_island_card, render_location_card,
     render_overview_card, render_redemptions_card)
 
 PLAYER = {
@@ -37,7 +38,8 @@ def test_menu_view_select_y_default():
 def test_render_overview_y_redemptions_png():
     png = render_overview_card(PLAYER, {}, 123456789)
     img = Image.open(io.BytesIO(png)).convert("RGB")
-    assert img.width == 1200
+    # Overview ancho estilo Oracle, primero al abrir /perfil.
+    assert (img.width, img.height) == (1600, 640)
     colors = img.getcolors(maxcolors=1000000)
     assert any(r > 200 and 80 < g < 180 and b < 60 for _, (r, g, b) in colors)
     summary = {"registered": True, "ok": 40, "failed": 2, "total": 42,
@@ -116,3 +118,17 @@ def test_avatar_candidates_formatos_y_validacion():
     # HTML/error del CDN no debe bloquear el respaldo guardado.
     assert _valid_avatar_bytes(b"<html>403</html>") is False
     assert _valid_avatar_bytes(b"") is False
+
+
+def test_botones_oracle_y_mapa_isla():
+    ctx = {"owner_id": 1, "player": PLAYER}
+    view = _PlayerMenuView(cog=None, ctx=ctx, page="overview")
+    labels = [getattr(c, "label", "") for c in view.children]
+    assert labels[1:5] == ["S2087", "[TKA] Alliance",
+                           "Locate on map", "Island"]
+    player = dict(PLAYER, x=435, y=653, shield_endtime=1,
+                  ranks={"island_prosperity": 281200,
+                         "island_prosperity_rank": 2})
+    for render in (render_location_card, render_island_card):
+        png = render(player, {}, 123456789)
+        assert Image.open(io.BytesIO(png)).size == (1600, 640)
