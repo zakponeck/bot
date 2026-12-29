@@ -2138,6 +2138,29 @@ def _player_from(data) -> dict:
     return out
 
 
+def _avatar_candidates(player, data=None, stored=None):
+    """URLs de foto candidatas en orden: API (varios nombres/niveles)
+    y al final la guardada en el registro. Antes solo se probaba una:
+    si esa URL caducaba o el CDN la rechazaba, salía la inicial aunque
+    el registro sí tenía foto buena (foto que no sale)."""
+    out = []
+    def add(v):
+        if isinstance(v, str) and v.startswith(("http://", "https://")) and v not in out:
+            out.append(v)
+    for src in (player or {}, data or {}):
+        if isinstance(src, dict):
+            for key in ("avatar_url", "avatar", "profile_picture",
+                        "profile_image", "image_url", "icon_url", "photo_url"):
+                add(src.get(key))
+            nested = src.get("player")
+            if isinstance(nested, dict):
+                for key in ("avatar_url", "avatar", "profile_picture",
+                            "profile_image", "image_url", "icon_url", "photo_url"):
+                    add(nested.get(key))
+    add(stored)
+    return out
+
+
 def _chief_gear_hidden(player) -> bool:
     raw = _ci_get(player or {}, "chief_gear", "chiefgear",
                   "governor_gear", "governor_equipment")
@@ -3388,17 +3411,54 @@ def _record_progression(fid, player, data=None):
         pass
 
 
-def _progression_rows(fid):
+def _progression_rows(fid, secrets_db=None, changes_db="db/changes.sqlite"):
+    """History real del bot, no solo hoy: snapshots /perfil + cambios de
+    poder que Player Sync ya guardaba (db/changes.sqlite) + fotos
+    semanales. Labyrinth/kills/transfer solo existen desde /perfil;
+    el poder sí trae pasado. Nunca se inventan fechas."""
+    by_ts = {}
     try:
-        with closing(_secrets_db()) as conn:
-            rows = conn.execute(
-                "SELECT ts, power, labyrinth, kills, transfer, alliance "
-                "FROM tka_progression_snapshots WHERE fid=? ORDER BY ts",
-                (int(fid),)).fetchall()
+        with closing(_secrets_db(secrets_db) if secrets_db else _secrets_db()) as conn:
+            for ts, power, lab, kills, transfer, alliance in conn.execute(
+                    "SELECT ts, power, labyrinth, kills, transfer, alliance "
+                    "FROM tka_progression_snapshots WHERE fid=? ORDER BY ts",
+                    (int(fid),)):
+                by_ts[float(ts)] = [float(ts), power, lab, kills, transfer, alliance]
+            try:
+                for ts, power, alliance in conn.execute(
+                        "SELECT ts, power, alliance FROM tka_weekly_snapshot "
+                        "WHERE fid=? ORDER BY ts", (int(fid),)):
+                    row = by_ts.setdefault(float(ts), [float(ts), None, None, None, None, alliance or ""])
+                    if row[1] is None and power:
+                        row[1] = power
+            except sqlite3.Error:
+                pass
             conn.commit()
-        return rows
     except sqlite3.Error:
-        return []
+        pass
+    try:
+        with closing(sqlite3.connect(changes_db, timeout=30.0)) as conn:
+            changes = conn.execute(
+                "SELECT old_power, new_power, change_date FROM power_changes "
+                "WHERE fid=? ORDER BY change_date, id", (int(fid),)).fetchall()
+        for old_power, new_power, change_date in changes:
+            try:
+                dt = datetime.fromisoformat(str(change_date).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                ts = dt.timestamp()
+            except (ValueError, TypeError):
+                continue
+            # old_power es el valor antes del cambio: punto un segundo antes
+            # si no hay otro registro ese día, para que la línea tenga pasado.
+            if old_power and not any(t < ts for t in by_ts):
+                by_ts[ts - 1] = [ts - 1, old_power, None, None, None, ""]
+            row = by_ts.setdefault(ts, [ts, None, None, None, None, ""])
+            if new_power:
+                row[1] = new_power
+    except sqlite3.Error:
+        pass
+    return [tuple(by_ts[t]) for t in sorted(by_ts)]
 
 
 def render_progression_card(name, rows, avatar_bytes=None) -> bytes | None:
@@ -3443,7 +3503,10 @@ def render_progression_card(name, rows, avatar_bytes=None) -> bytes | None:
                    font=_chief_card_font(28, True), fill=(160, 140, 120))
         else:
             x0, x1, y0, y1 = 90, 1110, y + 60, y + 150
-            t0, t1 = pts[0][0], pts[-1][0]
+            # Eje temporal global: un punto de hoy va a la derecha,
+            # no a la izquierda como si fuera el inicio.
+            t0 = rows[0][0] if rows else pts[0][0]
+            t1 = rows[-1][0] if rows else pts[-1][0]
             vmin = min(v for _t, v in pts)
             vmax = max(v for _t, v in pts)
             span_t = max(t1 - t0, 1)
@@ -3473,10 +3536,9 @@ def render_progression_card(name, rows, avatar_bytes=None) -> bytes | None:
                    f"{fmt(delta) if delta >= 0 else '-' + fmt(-delta)})",
                    font=_chief_card_font(24, True), fill=colour, anchor="ra")
         y += 225
-    note = ("Snapshots propios de TKA BOT desde que se usa /tablas; "
-            "la API gratis no da el historial pasado")
+    note = "Poder con pasado del bot; lo demás desde /perfil"
     if len(rows) < 2:
-        note = "Primer snapshot guardado hoy; la gráfica crece con /tablas"
+        note = "Sin historial previo guardado; la gráfica crece con /perfil"
     _tablas_footer(d, W, H, note)
     import io
     buf = io.BytesIO()
@@ -5153,9 +5215,10 @@ _SECRETS_GUIDE = {
              "Nunca se hace automático a diario."),
 }
 
-def _secrets_db():
-    os.makedirs("db", exist_ok=True)
-    conn = sqlite3.connect(_USER_LANG_DB, timeout=30.0)
+def _secrets_db(path=None):
+    if not path:
+        os.makedirs("db", exist_ok=True)
+    conn = sqlite3.connect(path or _USER_LANG_DB, timeout=30.0)
     conn.execute("CREATE TABLE IF NOT EXISTS tka_secrets_config "
                  "(key TEXT PRIMARY KEY, value TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS tka_watchlist "
@@ -7102,20 +7165,36 @@ class TkaOracle(commands.Cog):
             return None
 
     async def _fetch_avatar_bytes(self, url):
-        """Foto pequeña del jugador para la tarjeta arena. Solo
-        http(s), máximo 2 MB y 8 s; cualquier fallo -> None."""
+        """Foto pequeña del jugador. Solo http(s), máximo 2 MB y 8 s.
+        User-Agent de navegador: algunos CDN de avatar responden 403
+        al cliente por defecto y la foto salía como inicial."""
         if not url or not str(url).startswith(("http://", "https://")):
             return None
         try:
             timeout = aiohttp.ClientTimeout(total=8, connect=4)
+            headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) "
+                       "AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+                       "Accept": "image/*"}
             async with self._session_for().get(
-                    url, timeout=timeout) as resp:
+                    url, timeout=timeout, headers=headers) as resp:
                 if resp.status != 200:
+                    logger.warning("TKA avatar: HTTP %s", resp.status)
                     return None
                 data = await resp.content.read(2_000_001)
                 return data if 0 < len(data) <= 2_000_000 else None
-        except Exception:
+        except Exception as exc:
+            logger.warning("TKA avatar: %s", type(exc).__name__)
             return None
+
+    async def _player_avatar_bytes(self, player, data, fid):
+        """Prueba cada candidata hasta que una descargue; la guardada
+        en el registro es el último respaldo, no solo si falta la API."""
+        stored = await asyncio.to_thread(self._stored_avatar_url, fid)
+        for url in _avatar_candidates(player, data, stored):
+            avatar = await self._fetch_avatar_bytes(url)
+            if avatar:
+                return avatar
+        return None
 
     @app_commands.command(name="arena", description="Arena Lineup de un jugador: sus 5 héroes y el equipo de cada uno.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
@@ -7190,11 +7269,7 @@ class TkaOracle(commands.Cog):
             lab = _labyrinth_score(p, data)
             # Tarjeta de imagen (como Oracle); si PIL falla, la tarjeta
             # de texto de antes para no dejar el comando sin respuesta.
-            avatar_url = p.get("avatar_url") or p.get("avatar")
-            if not avatar_url:
-                avatar_url = await asyncio.to_thread(
-                    self._stored_avatar_url, fid)
-            avatar_bytes = await self._fetch_avatar_bytes(avatar_url)
+            avatar_bytes = await self._player_avatar_bytes(p, last_data, fid)
             try:
                 png = await asyncio.to_thread(
                     render_arena_card, heroes,
@@ -7297,11 +7372,7 @@ class TkaOracle(commands.Cog):
         stats_data = stats_data if _st == 200 else None
         await asyncio.to_thread(_record_progression, fid, p, data)
         rows = await asyncio.to_thread(_progression_rows, fid)
-        avatar_url = p.get("avatar_url") or p.get("avatar")
-        if not avatar_url:
-            avatar_url = await asyncio.to_thread(
-                self._stored_avatar_url, fid)
-        avatar_bytes = await self._fetch_avatar_bytes(avatar_url)
+        avatar_bytes = await self._player_avatar_bytes(p, data, fid)
         name = p.get("nick_name") or "Jugador"
         cards = [
             ("rankings", lambda: render_rankings_card(
@@ -7382,14 +7453,10 @@ class TkaOracle(commands.Cog):
             return
         p = _player_from(data)
         await asyncio.to_thread(_record_progression, fid, p, data)
-        avatar_url = p.get("avatar_url") or p.get("avatar")
-        if not avatar_url:
-            avatar_url = await asyncio.to_thread(
-                self._stored_avatar_url, fid)
         ctx = {
             "fid": fid, "jugador": jugador, "lang": lang, "note": note,
             "player": p, "data": data, "stats_data": stats_data,
-            "avatar_bytes": await self._fetch_avatar_bytes(avatar_url),
+            "avatar_bytes": await self._player_avatar_bytes(p, data, fid),
             "owner_id": getattr(getattr(interaction, "user", None),
                                 "id", None),
         }
@@ -7486,6 +7553,10 @@ class TkaOracle(commands.Cog):
         if status == 200 and isinstance(data, dict):
             ctx["data"], ctx["stats_data"] = data, stats_data
             ctx["player"] = _player_from(data)
+            avatar = await self._player_avatar_bytes(
+                ctx["player"], data, ctx["fid"])
+            if avatar:
+                ctx["avatar_bytes"] = avatar
             await asyncio.to_thread(
                 _record_progression, ctx["fid"], ctx["player"], data)
         png = await self._perfil_page_png(ctx, view.page)

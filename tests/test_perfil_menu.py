@@ -5,7 +5,8 @@ import sqlite3
 from PIL import Image
 
 from cogs.tka_oracle import (
-    PLAYER_MENU_PAGES, _PlayerMenuView, _redemption_summary,
+    PLAYER_MENU_PAGES, _PlayerMenuView, _avatar_candidates,
+    _progression_rows, _redemption_summary,
     render_overview_card, render_redemptions_card)
 
 PLAYER = {
@@ -70,3 +71,30 @@ def test_redemption_summary_local(tmp_path):
     assert out["recent"][0][0] == "A"
     out2 = _redemption_summary(555, str(users), str(gift))
     assert out2["registered"] is False and out2["total"] == 0
+
+
+def test_avatar_candidates_api_y_registro_respaldo():
+    player = {"avatar_url": "https://cdn.example.com/vieja.png"}
+    data = {"player": {"avatar": "https://cdn.example.com/nueva.png"}}
+    out = _avatar_candidates(player, data, "https://cdn.example.com/guardada.png")
+    assert out == ["https://cdn.example.com/vieja.png",
+                   "https://cdn.example.com/nueva.png",
+                   "https://cdn.example.com/guardada.png"]
+    assert _avatar_candidates({"avatar_url": "no-url"}, {}, None) == []
+
+
+def test_history_mezcla_poder_previo_no_solo_hoy(tmp_path):
+    secrets = tmp_path / "secrets.sqlite"
+    changes = tmp_path / "changes.sqlite"
+    with sqlite3.connect(changes) as conn:
+        conn.execute("CREATE TABLE power_changes (id INTEGER PRIMARY KEY, "
+                     "fid INTEGER, old_power INTEGER, new_power INTEGER, "
+                     "change_date TEXT)")
+        conn.executemany("INSERT INTO power_changes VALUES (?,?,?,?,?)", [
+            (1, 123456789, 900_000_000, 950_000_000, "2026-11-01"),
+            (2, 123456789, 950_000_000, 1_000_000_000, "2026-12-01"),
+            (3, 999, 1, 2, "2026-12-01")])
+    rows = _progression_rows(123456789, str(secrets), str(changes))
+    powers = [r[1] for r in rows]
+    assert powers == [900_000_000, 950_000_000, 1_000_000_000]
+    assert rows[-1][0] - rows[0][0] > 29 * 86400
