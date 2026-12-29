@@ -2711,8 +2711,10 @@ def _paste_icon_fit(img, icon, x, y, box):
 
 def render_arena_card(heroes: list, player_line: str,
                       labyrinth=None, lang: str = "es",
-                      source_line: str | None = None) -> bytes | None:
-    """Tarjeta Arena Lineup naranja/negro TKA (1200 px de ancho).
+                      source_line: str | None = None,
+                      avatar_bytes: bytes | None = None,
+                      player_name: str | None = None) -> bytes | None:
+    """Tarjeta arena naranja/negro TKA (1200 px de ancho).
 
     Opción B: franja resumen (composición por tropa, promedio de
     equipo, punto débil), chip de tropa y número de posición por
@@ -2748,10 +2750,33 @@ def render_arena_card(heroes: list, player_line: str,
         d.text((252 + dx, 52 + dy), "TKA",
                font=_chief_card_font(96, True), fill=(160, 60, 0))
     d.text((252, 52), "TKA", font=_chief_card_font(96, True), fill=ORANGE)
-    d.text((512, 70), _plain(_t(lang, "arena_img_title")),
-           font=_chief_card_font(42, True), fill="white")
-    d.text((515, 126), "THE KINGS ASSEMBLE",
-           font=_chief_card_font(30, True), fill=AMBER)
+    # Foto pequeña del jugador seleccionado junto a su nombre, donde
+    # antes iban "ARENA LINEUP / THE KINGS ASSEMBLE" (Brandon pidió
+    # quitar esas letras y poner la foto para saber bien quién es).
+    # Sin foto real disponible: inicial naranja/negro, nunca inventada.
+    import io as _io
+    pname = _plain(player_name or str(player_line).split("•")[0].strip()
+                   or "Jugador")
+    ax, ay, asz = 500, 54, 112
+    pasted_avatar = False
+    if avatar_bytes:
+        try:
+            _paste_cover(img, Image.open(_io.BytesIO(avatar_bytes)),
+                         ax, ay, asz, asz, radius=28)
+            pasted_avatar = True
+        except Exception:
+            pasted_avatar = False
+    if not pasted_avatar:
+        d.rounded_rectangle([ax, ay, ax + asz - 1, ay + asz - 1],
+                            radius=28, fill=(52, 30, 10))
+        d.text((ax + asz // 2, ay + 22), (pname[:1] or "?").upper(),
+               font=_chief_card_font(64, True), fill=AMBER, anchor="ma")
+    d.rounded_rectangle([ax, ay, ax + asz - 1, ay + asz - 1],
+                        radius=28, outline=ORANGE, width=5)
+    name_max = 886 - 632 if labyrinth is not None else 1132 - 632
+    d.text((632, 84),
+           _fit_text(d, pname, _chief_card_font(38, True), name_max),
+           font=_chief_card_font(38, True), fill="white")
     d.text((60, 182),
            _fit_text(d, _plain(player_line), _chief_card_font(28, True), 1090),
            font=_chief_card_font(28, True), fill=LIGHT)
@@ -2909,7 +2934,7 @@ def render_arena_card(heroes: list, player_line: str,
                     radius=7, fill=fill)
         y += 292
 
-    d.text((60, H - 66), "TKA  •  The Kings Assemble  •  Arena Lineup",
+    d.text((60, H - 66), "TKA",
            font=_chief_card_font(34, True), fill=ORANGE)
     import io
     buf = io.BytesIO()
@@ -6450,6 +6475,38 @@ class TkaOracle(commands.Cog):
 
     # -- /arena --
 
+    @staticmethod
+    def _stored_avatar_url(fid):
+        """Foto guardada del registro (db/users.sqlite). La respuesta
+        base+heroes de Whiteout Stats a veces no trae avatar_url
+        (probado con WahNah/Zakponeck: salía la inicial), pero el
+        sync sí guarda la foto real de los miembros registrados."""
+        try:
+            with closing(sqlite3.connect(
+                    "db/users.sqlite", timeout=30.0)) as conn:
+                row = conn.execute(
+                    "SELECT avatar_url FROM users WHERE fid = ?",
+                    (fid,)).fetchone()
+            return row[0] if row else None
+        except sqlite3.Error:
+            return None
+
+    async def _fetch_avatar_bytes(self, url):
+        """Foto pequeña del jugador para la tarjeta arena. Solo
+        http(s), máximo 2 MB y 8 s; cualquier fallo -> None."""
+        if not url or not str(url).startswith(("http://", "https://")):
+            return None
+        try:
+            timeout = aiohttp.ClientTimeout(total=8, connect=4)
+            async with self._session_for().get(
+                    url, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.content.read(2_000_001)
+                return data if 0 < len(data) <= 2_000_000 else None
+        except Exception:
+            return None
+
     @app_commands.command(name="arena", description="Arena Lineup de un jugador: sus 5 héroes y el equipo de cada uno.")
     @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
     @_always_reply
@@ -6523,11 +6580,17 @@ class TkaOracle(commands.Cog):
             lab = _labyrinth_score(p, data)
             # Tarjeta de imagen (como Oracle); si PIL falla, la tarjeta
             # de texto de antes para no dejar el comando sin respuesta.
+            avatar_url = p.get("avatar_url") or p.get("avatar")
+            if not avatar_url:
+                avatar_url = await asyncio.to_thread(
+                    self._stored_avatar_url, fid)
+            avatar_bytes = await self._fetch_avatar_bytes(avatar_url)
             try:
                 png = await asyncio.to_thread(
                     render_arena_card, heroes,
                     _gear_player_line(p, fid), lab, lang,
-                    _arena_source_plain(last_data, p, lang))
+                    _arena_source_plain(last_data, p, lang),
+                    avatar_bytes, p.get("nick_name"))
             except Exception as exc:
                 logger.warning("TKA Oracle: no se pudo dibujar la arena: %s", exc)
                 png = None

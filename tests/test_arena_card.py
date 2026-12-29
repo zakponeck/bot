@@ -101,3 +101,26 @@ def test_mapeo_oracle_maestria_e_insignia():
     assert hero["skills"] == "5-5-5"
     assert hero["gear"]["weapon"]["level"] == "6"
     assert hero["gear"]["helmet"]["level"] == "10"
+
+
+def test_render_player_avatar_small_five_heroes_no_title_letters():
+    """Foto pequeña junto al nombre, 5 héroes, sin ARENA LINEUP /
+    THE KINGS ASSEMBLE en la cabecera (Brandon 2026-12-29)."""
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (80, 80), (20, 180, 255)).save(buf, "PNG")
+    five = (HEROES * 3)[:5]
+    png = render_arena_card(five, "WahNah • [TKA] • FC 10", 1951,
+                            "es", "Whiteout Stats",
+                            buf.getvalue(), "WahNah")
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    # Centro de la foto pequeña (500..612, 54..166) = color avatar.
+    assert img.getpixel((556, 110)) == (20, 180, 255)
+    # 5 filas de héroe: altura completa de la tarjeta.
+    assert img.height == 470 + 5 * 292 + 84
+    # Sin avatar no truena: inicial de respaldo.
+    png2 = render_arena_card(five, "WahNah • [TKA]", 1951,
+                             "es", "Whiteout Stats",
+                             b"no-es-imagen", "WahNah")
+    assert png2 and png2[:8] == b"\x89PNG\r\n\x1a\n"
