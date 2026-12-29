@@ -42,7 +42,10 @@ from .bot_restart import restart_process
 from .permission_handler import PermissionManager
 from .pimp_my_bot import confirm_timeout, menu_timeout
 
-logger = logging.getLogger("tka_oracle")
+# bot.* hereda el handler de log/bot.txt en main.setup_logging;
+# "tka_oracle" a secas caía al root ERROR sin handler y los avisos
+# TKA avatar se descartaban en silencio (foto W sin rastro).
+logger = logging.getLogger("bot.tka_oracle")
 
 BASE_URL = "https://api.whiteoutstats.com/v1"
 DEFAULT_KID = 2087
@@ -2735,6 +2738,24 @@ def _paste_cover(img, pic, x, y, w, h, radius=24):
     img.paste(pic, (x, y), mask)
 
 
+def _paste_avatar(img, avatar_bytes, x, y, size, radius):
+    """Pega la foto real; si falla, lo deja en el log (antes la
+    excepción se tragaba y salía la inicial sin ningún rastro)."""
+    if not avatar_bytes:
+        return False
+    try:
+        import io as _io
+        from PIL import Image
+        with Image.open(_io.BytesIO(avatar_bytes)) as pic:
+            pic.load()
+            _paste_cover(img, pic, x, y, size, size, radius=radius)
+        return True
+    except Exception as exc:
+        logger.warning("TKA avatar render: %s (%s bytes)",
+                       type(exc).__name__, len(avatar_bytes))
+        return False
+
+
 def _paste_icon_fit(img, icon, x, y, box):
     """Icono real del juego centrado y lo más grande posible en su
     casilla, recortando el aire transparente."""
@@ -2798,14 +2819,7 @@ def render_arena_card(heroes: list, player_line: str,
     pname = _plain(player_name or str(player_line).split("•")[0].strip()
                    or "Jugador")
     ax, ay, asz = 500, 54, 112
-    pasted_avatar = False
-    if avatar_bytes:
-        try:
-            _paste_cover(img, Image.open(_io.BytesIO(avatar_bytes)),
-                         ax, ay, asz, asz, radius=28)
-            pasted_avatar = True
-        except Exception:
-            pasted_avatar = False
+    pasted_avatar = _paste_avatar(img, avatar_bytes, ax, ay, asz, 28)
     if not pasted_avatar:
         d.rounded_rectangle([ax, ay, ax + asz - 1, ay + asz - 1],
                             radius=28, fill=(52, 30, 10))
@@ -3292,16 +3306,7 @@ def _tablas_header(d, img, eyebrow, name, right_top=None, avatar_bytes=None):
     """Cabecera estilo Oracle en naranja/negro TKA."""
     ORANGE, AMBER, LIGHT = (255, 122, 0), (255, 176, 0), (255, 226, 196)
     ax, ay, asz = 56, 48, 96
-    pasted = False
-    if avatar_bytes:
-        try:
-            import io as _io
-            from PIL import Image
-            _paste_cover(img, Image.open(_io.BytesIO(avatar_bytes)),
-                         ax, ay, asz, asz, radius=48)
-            pasted = True
-        except Exception:
-            pasted = False
+    pasted = _paste_avatar(img, avatar_bytes, ax, ay, asz, 48)
     if not pasted:
         d.ellipse([ax, ay, ax + asz - 1, ay + asz - 1], fill=(52, 30, 10),
                   outline=ORANGE, width=4)
@@ -3643,16 +3648,7 @@ def _wide_header(d, img, name, tag, sub, avatar_bytes, badge="TKA BOT"):
     """Cabecera ancha estilo Oracle: foto redonda grande + nombre."""
     ORANGE, AMBER, LIGHT = (255, 122, 0), (255, 176, 0), (255, 226, 196)
     ax, ay, asz = 56, 52, 150
-    pasted = False
-    if avatar_bytes:
-        try:
-            import io as _io
-            from PIL import Image
-            _paste_cover(img, Image.open(_io.BytesIO(avatar_bytes)),
-                         ax, ay, asz, asz, radius=75)
-            pasted = True
-        except Exception:
-            pasted = False
+    pasted = _paste_avatar(img, avatar_bytes, ax, ay, asz, 75)
     if not pasted:
         d.ellipse([ax, ay, ax + asz - 1, ay + asz - 1], fill=(52, 30, 10),
                   outline=ORANGE, width=5)
@@ -7674,7 +7670,19 @@ class TkaOracle(commands.Cog):
                         logger.warning("TKA avatar: %s HTTP %s",
                                        host, resp.status)
                         continue
-                    data = await resp.content.read(25_000_001)
+                    # OJO: content.read(n) en aiohttp puede devolver
+                    # solo el primer trozo disponible, no el cuerpo
+                    # entero: un PNG de 38 KB llegaba truncado, la
+                    # normalización fallaba y salía la inicial (WahNah
+                    # W aunque la URL daba 200 PNG en mini-2). Se lee
+                    # completo por trozos con tope de 25 MB.
+                    chunks, total = [], 0
+                    async for chunk in resp.content.iter_chunked(65536):
+                        total += len(chunk)
+                        if total > 25_000_000:
+                            break
+                        chunks.append(chunk)
+                    data = b"".join(chunks) if total <= 25_000_000 else b""
                     avatar = await asyncio.to_thread(
                         _normalize_avatar_bytes, data)
                     if not avatar:

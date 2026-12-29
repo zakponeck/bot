@@ -178,3 +178,38 @@ def test_avatar_respaldo_base_fresco_si_arena_sin_foto():
         {"nick_name": "WahNah", "kid": 2087,
          "alliance": {"abbr": "TKA"}}, {}, 343242492))
     assert out == b"foto-real"
+
+
+def test_avatar_descarga_completa_por_trozos():
+    # Regresión WahNah W: content.read(n) devolvía solo el primer
+    # trozo y el PNG de 38 KB llegaba truncado. La descarga debe
+    # juntar todos los trozos antes de normalizar.
+    import asyncio, os
+    img = Image.frombytes("RGB", (220, 220), os.urandom(220 * 220 * 3))
+    buf = io.BytesIO(); img.save(buf, "PNG")
+    raw = buf.getvalue()
+    assert len(raw) > 10_000
+
+    class Content:
+        async def iter_chunked(self, n):
+            for i in range(0, len(raw), 1024):
+                yield raw[i:i + 1024]
+    class Resp:
+        status = 200; content_type = "image/png"; content = Content()
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+    class Session:
+        def get(self, url, timeout=None, headers=None): return Resp()
+    cog = TkaOracle.__new__(TkaOracle)
+    cog._session_for = lambda: Session()
+    out = asyncio.run(cog._fetch_avatar_bytes(
+        "https://cdn.example.com/wahnah.png"))
+    assert out and _valid_avatar_bytes(out)
+
+
+def test_avatar_logger_llega_a_bot_txt():
+    # bot.* hereda handler de log/bot.txt; tka_oracle a secas se
+    # descartaba y los avisos TKA avatar nunca se veían.
+    from cogs import tka_oracle, tka_comandos
+    assert tka_oracle.logger.name == "bot.tka_oracle"
+    assert tka_comandos.logger.name == "bot.tka_comandos"

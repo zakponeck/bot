@@ -28,7 +28,7 @@ import logging
 from discord import app_commands
 from discord.ext import commands
 
-logger = logging.getLogger("tka_comandos")
+logger = logging.getLogger("bot.tka_comandos")
 
 GRUPOS = {
     "jugador": "Jugador: perfil, arena, equipo, poder, tablas y ubicación.",
