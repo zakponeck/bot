@@ -59,3 +59,20 @@ def test_all_hero_assets_present():
     for slug in ("mia", "gatot", "eleonora", "dominic", "eleanor",
                  "balor", "luca", "aurora"):
         assert f"exclusive-{slug}.png" in gear
+
+
+def test_render_player_avatar_small_next_to_name():
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (80, 80), (20, 180, 255)).save(buf, "PNG")
+    png = render_arena_card(HEROES, "MiaFan • [TKA] • FC 10", 123,
+                            "es", "Whiteout Stats",
+                            buf.getvalue(), "MiaFan")
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    # Centro de la foto pequeña (500..612, 54..166) = color del avatar.
+    assert img.getpixel((556, 110)) == (20, 180, 255)
+    # Sin avatar no truena: inicial de respaldo.
+    png2 = render_arena_card(HEROES, "MiaFan • [TKA]", 123, "es",
+                             "Whiteout Stats", b"no-es-imagen", "MiaFan")
+    assert png2 and png2[:8] == b"\x89PNG\r\n\x1a\n"
