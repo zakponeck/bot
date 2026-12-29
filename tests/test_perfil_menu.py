@@ -132,3 +132,14 @@ def test_botones_oracle_y_mapa_isla():
     for render in (render_location_card, render_island_card):
         png = render(player, {}, 123456789)
         assert Image.open(io.BytesIO(png)).size == (1600, 640)
+
+
+def test_avatar_foto_grande_no_se_rechaza():
+    # Foto personalizada >2 MB (ruido PNG): antes se rechazaba y
+    # salía la inicial aunque la URL era buena.
+    import os
+    img = Image.frombytes("RGB", (900, 900), os.urandom(900 * 900 * 3))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    assert len(buf.getvalue()) > 2_000_000
+    assert _valid_avatar_bytes(buf.getvalue()) is True

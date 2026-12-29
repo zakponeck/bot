@@ -2179,7 +2179,7 @@ def _valid_avatar_bytes(data):
     Antes bastaba descargar bytes: si la primera URL devolvía HTML,
     un error del CDN o una imagen truncada, se aceptaba, el render
     fallaba y salía la inicial sin probar la foto guardada."""
-    if not data or len(data) > 2_000_000:
+    if not data or len(data) > 10_000_000:
         return False
     try:
         import io as _io
@@ -7658,40 +7658,86 @@ class TkaOracle(commands.Cog):
             return None
 
     async def _fetch_avatar_bytes(self, url):
-        """Foto pequeña del jugador. Solo http(s), máximo 2 MB y 8 s.
-        User-Agent de navegador: algunos CDN de avatar responden 403
-        al cliente por defecto y la foto salía como inicial."""
+        """Foto del jugador, máximo 10 MB (fotos personalizadas del
+        juego pueden pasar de 2 MB: con el límite viejo se rechazaban
+        y salía la inicial, caso LordStachu). Reintenta variantes:
+        https, sin Accept y con Referer, por si el CDN filtra."""
         if not url or not str(url).startswith(("http://", "https://")):
             return None
-        try:
-            timeout = aiohttp.ClientTimeout(total=8, connect=4)
-            headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) "
-                       "AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-                       "Accept": "image/*"}
-            async with self._session_for().get(
-                    url, timeout=timeout, headers=headers) as resp:
-                if resp.status != 200:
-                    logger.warning("TKA avatar: HTTP %s", resp.status)
-                    return None
-                data = await resp.content.read(2_000_001)
-                if not _valid_avatar_bytes(data):
-                    logger.warning(
-                        "TKA avatar: respuesta no es imagen válida "
-                        "(%s, %s bytes)", resp.content_type, len(data))
-                    return None
-                return data
-        except Exception as exc:
-            logger.warning("TKA avatar: %s", type(exc).__name__)
-            return None
+        from urllib.parse import urlparse
+        host = urlparse(str(url)).hostname or "?"
+        ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+              "Chrome/120 Mobile Safari/537.36")
+        variants = [(str(url), {"User-Agent": ua, "Accept": "image/*"})]
+        if str(url).startswith("http://"):
+            variants.append(("https://" + str(url)[7:],
+                             {"User-Agent": ua, "Accept": "image/*"}))
+        variants.append((str(url), {"User-Agent": ua,
+                                    "Referer": "https://whiteoutstats.com/"}))
+        seen = set()
+        for target, headers in variants:
+            if (target, tuple(sorted(headers))) in seen:
+                continue
+            seen.add((target, tuple(sorted(headers))))
+            try:
+                timeout = aiohttp.ClientTimeout(total=10, connect=4)
+                async with self._session_for().get(
+                        target, timeout=timeout, headers=headers) as resp:
+                    if resp.status != 200:
+                        logger.warning("TKA avatar: %s HTTP %s",
+                                       host, resp.status)
+                        continue
+                    data = await resp.content.read(10_000_001)
+                    if not _valid_avatar_bytes(data):
+                        logger.warning(
+                            "TKA avatar: %s no es imagen válida "
+                            "(%s, %s bytes)", host, resp.content_type,
+                            len(data))
+                        continue
+                    return data
+            except Exception as exc:
+                logger.warning("TKA avatar: %s %s", host,
+                               type(exc).__name__)
+        return None
 
     async def _player_avatar_bytes(self, player, data, fid):
         """Prueba cada candidata hasta que una descargue; la guardada
         en el registro es el último respaldo, no solo si falta la API."""
         stored = await asyncio.to_thread(self._stored_avatar_url, fid)
-        for url in _avatar_candidates(player, data, stored):
+        candidates = _avatar_candidates(player, data, stored)
+        for url in candidates:
             avatar = await self._fetch_avatar_bytes(url)
             if avatar:
                 return avatar
+        # Último respaldo real: el roster de su alianza también trae
+        # avatar_url por miembro (docs API). Si la base y el registro
+        # vienen sin foto, de ahí sale sin inventar nada.
+        alliance = (player or {}).get("alliance") or {}
+        kid = (player or {}).get("kid")
+        tag = alliance.get("abbr")
+        if kid and tag:
+            try:
+                status, roster = await self._get(
+                    f"/alliances/{kid}/{tag}", {"include": "roster"})
+                members = []
+                if status == 200 and isinstance(roster, dict):
+                    members = (roster.get("members")
+                               or roster.get("roster") or [])
+                for member in members:
+                    if str(member.get("fid") or member.get("chief_id")) == str(fid):
+                        for url in _avatar_candidates(member, None, None):
+                            if url in candidates:
+                                continue
+                            avatar = await self._fetch_avatar_bytes(url)
+                            if avatar:
+                                return avatar
+                        break
+            except Exception as exc:
+                logger.warning("TKA avatar roster: %s",
+                               type(exc).__name__)
+        logger.warning(
+            "TKA avatar: sin foto fid=%s candidatas=%s guardada=%s",
+            fid, len(candidates), bool(stored))
         return None
 
     @app_commands.command(name="arena", description="Arena Lineup de un jugador: sus 5 héroes y el equipo de cada uno.")
