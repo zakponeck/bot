@@ -70,11 +70,23 @@ def test_mapeo_oracle_maestria_e_insignia():
         "slot": "gloves", "enhancement_level": 101, "refine_level": 11,
         "gear_level": 101, "quality_key": "mythic", "red": True})
     assert piece["level"] == "11" and piece["refine_level"] == 11
-    assert _enhancement_badge(101) == ("1", False)
-    assert _enhancement_badge(179) == ("79", True)
-    assert _enhancement_badge(199) == ("99", False)
-    assert _enhancement_badge(200) == ("100", False)
-    assert _enhancement_badge(100) == ("100", False)
+    # Colores por etapa de empowerment según capturas del juego:
+    # Legendario 20-39 verde, 40-59 azul, 60-79 morado, 80-99
+    # naranja, 100 rojo; 1-19 y Mítico (incl. 100 dorado) blanco.
+    white = ((255, 248, 240), (10, 8, 6))
+    assert _enhancement_badge(101) == ("1",) + white
+    assert _enhancement_badge(119) == ("19",) + white
+    assert _enhancement_badge(120)[1] == (34, 197, 94)
+    assert _enhancement_badge(139)[1] == (34, 197, 94)
+    assert _enhancement_badge(140)[1] == (37, 99, 235)
+    assert _enhancement_badge(159)[1] == (37, 99, 235)
+    assert _enhancement_badge(160)[1] == (168, 85, 247)
+    assert _enhancement_badge(179)[1] == (168, 85, 247)
+    assert _enhancement_badge(180)[1] == (249, 115, 22)
+    assert _enhancement_badge(199)[1] == (249, 115, 22)
+    assert _enhancement_badge(200)[1] == (220, 38, 38)
+    assert _enhancement_badge(100) == ("100",) + white
+    assert _enhancement_badge(40) == ("40",) + white
     # Rojo manda sobre quality=mythic (botas +179 salían doradas).
     assert _gear_tile_bg(piece) == (168, 42, 48)
     hero = _parse_hero({

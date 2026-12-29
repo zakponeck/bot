@@ -1579,17 +1579,40 @@ def _gear_tile_bg(value) -> tuple:
     return _HERO_GEAR_TILE_NEUTRAL
 
 
-def _enhancement_badge(enh) -> tuple[str, bool] | None:
-    """Insignia de mejora como Oracle/juego: (texto, es_morada).
+# Color de la insignia de mejora por etapa de empowerment, según
+# capturas del juego (Brandon 2026-12-29 y mochilas públicas):
+# Legendario +20/+35/+39 verde, +59 azul, +60/+79 morado,
+# +80/+88/+99 naranja, +100 rojo. Sin empowerment todavía
+# (Legendario +1..19 y todo Mítico, incl. +100 dorado) la insignia
+# va blanca, como el +40/+74/+100 mítico de las capturas.
+_ENHANCEMENT_BADGE_WHITE = ((255, 248, 240), (10, 8, 6))
+_ENHANCEMENT_BADGE_STAGES = (
+    (20, 39, (34, 197, 94)),    # verde, 1.er empowerment
+    (40, 59, (37, 99, 235)),    # azul, 2.º
+    (60, 79, (168, 85, 247)),   # morado, 3.º
+    (80, 99, (249, 115, 22)),   # naranja, 4.º
+    (100, 100, (220, 38, 38)),  # rojo, 5.º
+)
+
+
+def _enhancement_badge(enh) -> tuple[str, tuple, tuple] | None:
+    """Insignia de mejora como en el juego: (texto, fondo, texto).
 
     La API trae el total 0-200; al ascender a rojo la cuenta vuelve
-    a empezar (101 -> "1", 179 -> "79", 200 -> "100", 100 dorado ->
-    "100"). El 79 va morado como en Oracle (puerta de empowerment
-    79->80); 1/99/100 van blancos en la tarjeta de referencia."""
+    a empezar (101 -> "1", 179 -> "79", 200 -> "100"). Solo el
+    Legendario (total >100) lleva color por etapa de empowerment:
+    20-39 verde, 40-59 azul, 60-79 morado, 80-99 naranja y 100
+    rojo. Legendario 1-19 (sin empowerment) y Mítico (total <=100,
+    incluido el 100 dorado) van blancos."""
     if not isinstance(enh, int) or isinstance(enh, bool) or enh < 0:
         return None
-    shown = enh - 100 if enh > 100 else enh
-    return str(shown), shown == 79
+    if enh <= 100:
+        return (str(enh),) + _ENHANCEMENT_BADGE_WHITE
+    shown = enh - 100
+    for low, high, color in _ENHANCEMENT_BADGE_STAGES:
+        if low <= shown <= high:
+            return str(shown), color, (255, 255, 255)
+    return (str(shown),) + _ENHANCEMENT_BADGE_WHITE
 
 
 def _parse_hero_gear(hero: dict) -> dict:
@@ -2853,22 +2876,25 @@ def render_arena_card(heroes: list, player_line: str,
                 if isinstance(piece, dict) else None
             badge = _enhancement_badge(enh) if slot != "weapon" else None
             if badge is not None:
-                text, purple = badge
+                text, badge_color, badge_text = badge
                 bfont = _chief_card_font(24, True)
                 tw = d.textbbox((0, 0), text, font=bfont)[2]
                 bw, bh = max(tw + 16, 40), 34
                 bx2, by1 = tx + ts - 6, ty + 6
                 d.rounded_rectangle(
                     [bx2 - bw, by1, bx2, by1 + bh], radius=14,
-                    fill=(168, 85, 247) if purple else (255, 248, 240))
+                    fill=badge_color)
                 d.text((bx2 - bw // 2, by1 + 3), text,
-                       font=bfont,
-                       fill="white" if purple else INK, anchor="ma")
+                       font=bfont, fill=badge_text, anchor="ma")
             d.rounded_rectangle([tx + 4, ty + 106, tx + ts - 5, ty + ts - 5],
                                 radius=12, fill=INK)
+            # Maestría en amarillo, como en el juego; el arma
+            # exclusiva no es maestría y su nivel va blanco.
             d.text((tx + ts // 2, ty + 112),
                    f"{_t(lang, 'lvl_abbr')} {level if level is not None else '—'}",
-                   font=_chief_card_font(30, True), fill="white", anchor="ma")
+                   font=_chief_card_font(30, True),
+                   fill="white" if slot == "weapon" else (255, 214, 64),
+                   anchor="ma")
             # Barra: maestría hasta 20 (arma exclusiva hasta 10).
             bar_y = ty + ts + 8
             d.rounded_rectangle([tx, bar_y, tx + ts - 1, bar_y + 14],
