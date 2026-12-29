@@ -3935,6 +3935,213 @@ def render_redemptions_card(name, summary, avatar_bytes=None) -> bytes | None:
     img.save(buf, format="PNG")
     return buf.getvalue()
 
+def _state_top_lines(rows, limit=5):
+    out = []
+    for i, r in enumerate((rows or [])[:limit]):
+        if not isinstance(r, dict):
+            continue
+        name = r.get("nick_name") or r.get("name") or "?"
+        abbr = r.get("abbr")
+        label = f"[{abbr}] {name}" if abbr and not str(name).startswith("[") else str(name)
+        score = r.get("score", r.get("power"))
+        out.append((i + 1, label, _power(score)))
+    return out
+
+
+def render_state_card(state, alliance_rows=None, player_rows=None,
+                      king=None) -> bytes | None:
+    """State info estilo Oracle para CUALQUIER estado, naranja TKA.
+
+    Datos gratis GET /states/{kid} + ranks: jugadores, activos,
+    alianzas, poder, kills, edad, salud, tops. Sin eventos/SvS en
+    vivo (Frosty pago): no se inventan.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    s = state if isinstance(state, dict) else {}
+    kid = s.get("kid", "—")
+    W, H = 1600, 900
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    # Escudo de estado dibujado con el número.
+    d.rounded_rectangle([56, 48, 216, 208], radius=36,
+                        fill=(52, 30, 10), outline=(255, 122, 0), width=5)
+    d.text((136, 82), "STATE", font=_chief_card_font(26, True),
+           fill=(255, 176, 0), anchor="ma")
+    _ks = 58 if len(str(kid)) <= 3 else 44
+    d.text((136, 122), str(kid), font=_chief_card_font(_ks, True),
+           fill="white", anchor="ma")
+    name = s.get("name") or f"State {kid}"
+    d.text((248, 56), _fit_text(d, str(name), _chief_card_font(64, True), 900),
+           font=_chief_card_font(64, True), fill="white")
+    age = s.get("age_days")
+    sub = f"State {kid}"
+    if age is not None:
+        sub += f"  •  {age} días"
+    if s.get("opened_on"):
+        sub += f"  •  desde {s['opened_on']}"
+    if king and king.get("name"):
+        sub += f"  •  Rey/Presidente: {king['name']}"
+    d.text((248, 140), _fit_text(d, sub, _chief_card_font(30, True), 1280),
+           font=_chief_card_font(30, True), fill=(255, 226, 196))
+    d.line([(56, 238), (W - 56, 238)], fill=(255, 122, 0, 140), width=3)
+    stats = [
+        ("PLAYERS", _num(s.get("player_count"))),
+        ("ACTIVE 30D", _num(s.get("active_30d", s.get("active_players")))),
+        ("ALLIANCES", _num(s.get("alliance_count"))),
+        ("POWER", _power(s.get("power"))),
+        ("KILLS", _power(s.get("kills"))),
+        ("AVG POWER", _power(s.get("avg_power"))),
+    ]
+    for i, (label, value) in enumerate(stats):
+        x = 56 + i * 252
+        d.text((x, 268), label, font=_chief_card_font(23, True),
+               fill=(255, 176, 0))
+        size = 52 if len(str(value)) <= 6 else 42
+        d.text((x, 310), _fit_text(d, str(value),
+               _chief_card_font(size, True), 238),
+               font=_chief_card_font(size, True), fill="white")
+    health = s.get("health")
+    extra = []
+    if health is not None:
+        extra.append(f"Salud: {health}")
+    if s.get("power_rank") is not None:
+        extra.append(f"Power rank global: #{s['power_rank']}")
+    if s.get("activity_rank") is not None:
+        extra.append(f"Actividad rank: #{s['activity_rank']}")
+    if s.get("power_gain_7d") is not None:
+        extra.append(f"Poder +7d: {_power(s['power_gain_7d'])}")
+    if extra:
+        d.text((56, 408), _fit_text(d, "  •  ".join(extra),
+               _chief_card_font(27, True), 1480),
+               font=_chief_card_font(27, True), fill=(255, 176, 0))
+    for col, (title, rows) in enumerate(
+            (("TOP ALLIANCES", alliance_rows), ("TOP PLAYERS", player_rows))):
+        x = 56 + col * 760
+        d.rounded_rectangle([x, 462, x + 720, 806], radius=24,
+                            fill=(12, 10, 10, 232),
+                            outline=(255, 122, 0), width=3)
+        d.text((x + 28, 484), title, font=_chief_card_font(27, True),
+               fill=(255, 176, 0))
+        lines = _state_top_lines(rows)
+        if not lines:
+            d.text((x + 28, 540), "Sin datos", font=_chief_card_font(30, True),
+                   fill=(160, 140, 120))
+        for j, (rank, label, score) in enumerate(lines):
+            y = 534 + j * 54
+            d.text((x + 28, y), f"#{rank}", font=_chief_card_font(30, True),
+                   fill=(255, 122, 0))
+            d.text((x + 104, y),
+                   _fit_text(d, label, _chief_card_font(30, True), 400),
+                   font=_chief_card_font(30, True), fill="white")
+            d.text((x + 692, y), score, font=_chief_card_font(30, True),
+                   fill=(255, 226, 196), anchor="ra")
+    _tablas_footer(d, W, H, "Whiteout Stats gratis • cualquier estado • sin pago")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_state_map_card(kid, facilities) -> bytes | None:
+    """State map propio: instalaciones gratis con coordenadas.
+
+    La API no da imagen del mapa ni posiciones de todos los
+    jugadores; se dibuja la cuadrícula 0-1199 con las 74
+    instalaciones (dueño/nivel/estado). Nada inventado.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    facs = [f for f in (facilities or []) if isinstance(f, dict)
+            and f.get("x") is not None and f.get("y") is not None]
+    W, H = 1400, 1080
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    d.text((56, 44), "STATE MAP", font=_chief_card_font(30, True),
+           fill=(255, 176, 0))
+    d.text((56, 84), f"State {kid}", font=_chief_card_font(64, True),
+           fill="white")
+    vuln = sum(1 for f in facs if f.get("is_vulnerable")
+               or f.get("state") == "vulnerable")
+    d.text((W - 56, 60), f"{len(facs)} instalaciones",
+           font=_chief_card_font(34, True), fill="white", anchor="ra")
+    d.text((W - 56, 108), f"{vuln} vulnerables",
+           font=_chief_card_font(30, True),
+           fill=(255, 90, 60) if vuln else (120, 220, 120), anchor="ra")
+    mx, my, ms = 56, 180, 800
+    d.rounded_rectangle([mx, my, mx + ms, my + ms], radius=18,
+                        fill=(18, 22, 26), outline=(255, 122, 0), width=4)
+    for i in range(1, 6):
+        p = mx + ms * i // 6
+        d.line([(p, my), (p, my + ms)], fill=(70, 60, 50), width=2)
+        p = my + ms * i // 6
+        d.line([(mx, p), (mx + ms, p)], fill=(70, 60, 50), width=2)
+    # Centro (castillo) marcado, sin inventar dueño.
+    cx, cy = mx + ms // 2, my + ms // 2
+    d.ellipse([cx - 16, cy - 16, cx + 16, cy + 16],
+              fill=(255, 210, 0), outline="white", width=3)
+    for f in sorted(facs, key=lambda z: _int0(z.get("level"))):
+        try:
+            fx = mx + int(f["x"]) * ms // 1199
+            fy = my + ms - int(f["y"]) * ms // 1199
+        except (TypeError, ValueError):
+            continue
+        level = _int0(f.get("level")) or 1
+        r = 7 + level * 4
+        if f.get("is_vulnerable") or f.get("state") == "vulnerable":
+            color = (255, 60, 50)
+        elif f.get("state") == "capturing":
+            color = (255, 210, 0)
+        elif f.get("owner"):
+            color = (255, 122, 0)
+        else:
+            color = (150, 150, 150)
+        d.ellipse([fx - r, fy - r, fx + r, fy + r], fill=color,
+                  outline="white", width=2)
+        if level >= 4:
+            owner = f.get("owner") or {}
+            abbr = owner.get("abbr") if isinstance(owner, dict) else None
+            if abbr:
+                d.text((fx + r + 4, fy - 14), str(abbr)[:6],
+                       font=_chief_card_font(22, True), fill="white")
+    lx = 900
+    d.text((lx, 196), "LEYENDA", font=_chief_card_font(28, True),
+           fill=(255, 176, 0))
+    legend = [((255, 122, 0), "Con dueño"), ((255, 60, 50), "Vulnerable"),
+              ((255, 210, 0), "Capturando / centro"),
+              ((150, 150, 150), "Sin dueño")]
+    for i, (color, label) in enumerate(legend):
+        y = 248 + i * 52
+        d.ellipse([lx, y, lx + 26, y + 26], fill=color, outline="white", width=2)
+        d.text((lx + 42, y - 2), label, font=_chief_card_font(27, True),
+               fill="white")
+    d.text((lx, 480), "Tamaño = nivel", font=_chief_card_font(26, True),
+           fill=(255, 226, 196))
+    d.text((lx, 530), "Etiqueta = dueño\n(instalaciones Nv.4)",
+           font=_chief_card_font(26, True), fill=(255, 226, 196))
+    owners = {}
+    for f in facs:
+        owner = f.get("owner") or {}
+        abbr = owner.get("abbr") if isinstance(owner, dict) else None
+        if abbr:
+            owners[abbr] = owners.get(abbr, 0) + 1
+    top_owners = sorted(owners.items(), key=lambda kv: -kv[1])[:6]
+    if top_owners:
+        d.text((lx, 640), "DUEÑOS", font=_chief_card_font(28, True),
+               fill=(255, 176, 0))
+        for i, (abbr, count) in enumerate(top_owners):
+            d.text((lx, 688 + i * 46), f"[{abbr}]  {count}",
+                   font=_chief_card_font(29, True), fill="white")
+    _tablas_footer(d, W, H, "Instalaciones gratis • no es imagen del juego")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
 
 def _comparar_tile(img, draw, x: int, y: int, size: int, piece: dict | None,
                    lang: str = "es") -> None:
@@ -6313,6 +6520,27 @@ class _PlayerMenuView(discord.ui.View):
             return
         await self.cog._perfil_refresh(interaction, self)
 
+class _StateMenuView(discord.ui.View):
+    """Botones Info/Mapa para /estado (cualquier estado, sin pago).
+
+    Cambiar de página usa datos ya pedidos; no gasta cuota.
+    """
+    def __init__(self, cog, ctx, page="info"):
+        super().__init__(timeout=900)
+        self.cog, self.ctx, self.page = cog, ctx, page
+        for label, value in (("State info", "info"), ("State map", "map")):
+            b = discord.ui.Button(
+                label=label,
+                style=(discord.ButtonStyle.primary if value == page
+                       else discord.ButtonStyle.secondary), row=0)
+            b.callback = self._make(value)
+            self.add_item(b)
+
+    def _make(self, page):
+        async def _cb(interaction: discord.Interaction):
+            await self.cog._estado_show(interaction, self, page)
+        return _cb
+
 
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
@@ -6948,14 +7176,20 @@ class TkaOracle(commands.Cog):
             calls = [self._get(f"/states/{kid}/ranks",
                                {"board": key, "limit": 10}) for key in missing]
             calls.append(self._get(f"/states/{kid}/svs/history"))
+            calls.append(self._get(f"/states/{kid}/facilities"))
             results = await asyncio.gather(*calls, return_exceptions=True)
             for key, result in zip(missing, results):
                 if isinstance(result, tuple) and len(result) == 2 and result[0] == 200:
                     rows_by_key[key] = _rows_from(result[1])
             king = {}
-            if results and isinstance(results[-1], tuple) \
-                    and len(results[-1]) == 2 and results[-1][0] == 200:
-                king = _latest_king(results[-1][1])
+            hist = results[-2] if len(results) >= 2 else None
+            if isinstance(hist, tuple) and len(hist) == 2 and hist[0] == 200:
+                king = _latest_king(hist[1])
+            facilities = []
+            fac = results[-1] if results else None
+            if isinstance(fac, tuple) and len(fac) == 2 and fac[0] == 200 \
+                    and isinstance(fac[1], dict):
+                facilities = fac[1].get("facilities") or []
             _state_health_fields(
                 embed, s, alliance_rows=rows_by_key.get("alliance_power"),
                 king=king, meta=data)
@@ -6966,7 +7200,23 @@ class TkaOracle(commands.Cog):
                     value="\n".join(lineas) if lineas else _t(lang, "no_data").capitalize(),
                     inline=False,
                 )
-            await self._send(interaction, embed)
+            # Tarjeta imagen estilo Oracle + botones Info/Mapa.
+            # Cualquier estado: /states/{kid} es gratis. Si el PNG
+            # falla, sale el embed de siempre (respaldo).
+            ctx = {"kid": kid, "state": s, "lang": lang,
+                   "alliance_rows": rows_by_key.get("alliance_power"),
+                   "player_rows": rows_by_key.get("personal_power"),
+                   "king": king, "facilities": facilities}
+            png = await asyncio.to_thread(
+                render_state_card, s, ctx["alliance_rows"],
+                ctx["player_rows"], king)
+            if png:
+                await self._send_file(
+                    interaction, png, f"estado-{kid}.png",
+                    f"State **{kid}** • Whiteout Stats gratis",
+                    view=_StateMenuView(self, ctx, "info"))
+            else:
+                await self._send(interaction, embed)
         except Exception as exc:  # nunca dejar un defer sin respuesta
             logger.exception("TKA Oracle: /estado %s falló: %s", kid, exc)
             await self._send(interaction, _error_embed(
@@ -6974,6 +7224,29 @@ class TkaOracle(commands.Cog):
                 _t(lang, "estado_fail_x", kid=kid),
                 lang,
             ))
+
+
+    async def _estado_show(self, interaction, view, page):
+        await interaction.response.defer()
+        ctx = view.ctx
+        if page == "map":
+            png = await asyncio.to_thread(
+                render_state_map_card, ctx["kid"], ctx.get("facilities"))
+            name = f"estado-mapa-{ctx['kid']}.png"
+        else:
+            png = await asyncio.to_thread(
+                render_state_card, ctx["state"], ctx.get("alliance_rows"),
+                ctx.get("player_rows"), ctx.get("king"))
+            name = f"estado-{ctx['kid']}.png"
+        if not png:
+            await interaction.followup.send(
+                "No se pudo dibujar esa tarjeta; la anterior sigue válida.",
+                ephemeral=True)
+            return
+        import io
+        file = discord.File(io.BytesIO(png), filename=name)
+        await interaction.edit_original_response(
+            attachments=[file], view=_StateMenuView(self, ctx, page))
 
     # -- /prep (SvS) --
 
