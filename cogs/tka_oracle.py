@@ -1506,30 +1506,48 @@ def _parse_hero_gear_item(item) -> dict | None:
     """Una pieza de equipo normalizada:
     {level, enhancement_level, refine_level, quality, red}.
 
-    - level es el gear_level de siempre (el "Nv. X" de abajo, igual
-      que el "Lv. X" de Oracle).
-    - enhancement_level es la mejora +N del juego (la insignia
-      arriba a la derecha, como los 100/39/30/40 de Oracle).
+    - level es el "Nv. X" de abajo, igual que el "Lv. X" de Oracle:
+      en las 4 piezas es refine_level (maestría, 0-20; ej. 10/11/15),
+      NO gear_level. En la API gear_level duplica el enhancement
+      total (100-200), y usarlo abajo repetía la insignia (+179 y
+      Nv. 179). El arma exclusiva no trae refine: su level es el
+      nivel del widget (ej. 6/8/10).
+    - enhancement_level es la mejora total de la API (0-200): la
+      insignia se muestra como en el juego/Oracle, restando 100 si
+      ya ascendió a rojo (101 -> 1, 179 -> 79, 200 -> 100).
     - refine_level es la forja de maestría; red es true con
       enhancement 101+ (equipo Legendario/rojo).
     Cualquier campo puede faltar -> None, nunca se inventa. Solo se
-    devuelve la pieza si trae nivel; sin nivel no hay casilla."""
-    level = _gear_level(item)
-    if level is None:
-        return None
+    devuelve la pieza si trae nivel o enhancement; sin nada no hay
+    casilla."""
     if isinstance(item, dict):
         red_raw = _ci_get(item, "red", "is_red")
+        enhancement = _gear_int(
+            _ci_get(item, "enhancement_level", "enhancement",
+                    "enhance_level", "upgrade_level"))
+        refine = _gear_int(
+            _ci_get(item, "refine_level", "refinement_level",
+                    "mastery_level", "mastery"))
+        if refine is not None:
+            level = str(refine)
+        elif enhancement is not None:
+            # Pieza sin maestría registrada: abajo no se inventa un
+            # nivel; la casilla sale con la insignia y Nv. —.
+            level = None
+        else:
+            level = _gear_level(item)
+        if level is None and enhancement is None:
+            return None
         return {
             "level": level,
-            "enhancement_level": _gear_int(
-                _ci_get(item, "enhancement_level", "enhancement",
-                        "enhance_level", "upgrade_level")),
-            "refine_level": _gear_int(
-                _ci_get(item, "refine_level", "refinement_level",
-                        "mastery_level", "mastery")),
+            "enhancement_level": enhancement,
+            "refine_level": refine,
             "quality": _gear_quality(item),
             "red": red_raw if isinstance(red_raw, bool) else None,
         }
+    level = _gear_level(item)
+    if level is None:
+        return None
     return {"level": level, "enhancement_level": None,
             "refine_level": None, "quality": None, "red": None}
 
@@ -1549,12 +1567,29 @@ def _gear_tile_bg(value) -> tuple:
     arma exclusiva siempre usa azul-hielo (no tiene calidad/mejora
     en el esquema)."""
     if isinstance(value, dict):
+        # Rojo manda sobre la calidad: una pieza ascendida puede
+        # seguir viniendo quality=mythic con red=true (ej. botas
+        # +179 de Blanchette salían doradas y en Oracle van rojas).
+        enh = value.get("enhancement_level")
+        if value.get("red") is True or (isinstance(enh, int) and enh > 100):
+            return _HERO_GEAR_QUALITY_BG["legendary"]
         quality = value.get("quality")
         if quality in _HERO_GEAR_QUALITY_BG:
             return _HERO_GEAR_QUALITY_BG[quality]
-        if value.get("red") is True:
-            return _HERO_GEAR_QUALITY_BG["legendary"]
     return _HERO_GEAR_TILE_NEUTRAL
+
+
+def _enhancement_badge(enh) -> tuple[str, bool] | None:
+    """Insignia de mejora como Oracle/juego: (texto, es_morada).
+
+    La API trae el total 0-200; al ascender a rojo la cuenta vuelve
+    a empezar (101 -> "1", 179 -> "79", 200 -> "100", 100 dorado ->
+    "100"). El 79 va morado como en Oracle (puerta de empowerment
+    79->80); 1/99/100 van blancos en la tarjeta de referencia."""
+    if not isinstance(enh, int) or isinstance(enh, bool) or enh < 0:
+        return None
+    shown = enh - 100 if enh > 100 else enh
+    return str(shown), shown == 79
 
 
 def _parse_hero_gear(hero: dict) -> dict:
@@ -1650,16 +1685,17 @@ def _hero_troop(entry: dict) -> str | None:
                     raw = _ci_get(item, "troop", "troop_label", "class")
                     if raw is not None:
                         break
-    if raw is None:
-        name = str(_ci_get(entry, "name", "hero_name") or "").strip().lower()
-        return _HERO_TROOP_KNOWN.get(name)
-    text = str(raw).lower()
-    for troop, words in (("infantry", ("infantr", "infanter")),
-                         ("lancer", ("lancer", "lancero")),
-                         ("marksman", ("marksman", "tirador", "marks"))):
-        if any(w in text for w in words):
-            return troop
-    return None
+    if raw is not None:
+        text = str(raw).lower()
+        for troop, words in (("infantry", ("infantr", "infanter")),
+                             ("lancer", ("lancer", "lancero")),
+                             ("marksman", ("marksman", "tirador", "marks"))):
+            if any(w in text for w in words):
+                return troop
+        # Valor no reconocido (ej. código numérico de la API): no
+        # dejar "TROPA —" si el héroe es conocido.
+    name = str(_ci_get(entry, "name", "hero_name") or "").strip().lower()
+    return _HERO_TROOP_KNOWN.get(name)
 
 
 def _hero_slug(name) -> str:
@@ -1674,6 +1710,15 @@ def _parse_skills(hero: dict) -> str | None:
     """Skills como "5-5-5" en cualquier forma: lista, dict o texto."""
     raw = _ci_get(hero, "skills", "skill_levels", "skill_level", "skill")
     if isinstance(raw, (list, tuple)):
+        # API: skill_levels = [{id, level}, ...] en orden de id.
+        dicts = [v for v in raw if isinstance(v, dict)]
+        if dicts:
+            dicts.sort(key=lambda v: _gear_int(
+                _ci_get(v, "id", "skill_id")) or 0)
+            nums = [str(int(lv)) for lv in
+                    (_gear_int(_ci_get(v, "level", "lv")) for v in dicts)
+                    if lv is not None]
+            return "-".join(nums) if nums else None
         nums = [str(int(v)) for v in raw if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().isdigit())]
         return "-".join(nums) if nums else None
     if isinstance(raw, dict):
@@ -2528,6 +2573,8 @@ def _arena_summary(heroes: list, lang: str = "es") -> dict:
     for hero in heroes or []:
         counts[hero.get("troop") if hero.get("troop") in counts else None] += 1
         for slot in GEAR_SLOTS:
+            if slot == "weapon":
+                continue  # widget 0-10, otra escala que la maestría
             piece = (hero.get("gear") or {}).get(slot)
             lvl = _gear_int(_gear_level_of(piece)) if piece else None
             if lvl is None:
@@ -2704,7 +2751,7 @@ def render_arena_card(heroes: list, player_line: str,
         comp = (comp + " • " if comp else "") + \
             f"{summary['counts'][None]} {labels[None].title()}"
     avg = summary["avg"]
-    line1 = comp + (f"  |  Prom. equipo Nv. {avg}" if avg is not None else "")
+    line1 = comp + (f"  |  Prom. maestría Nv. {avg}" if avg is not None else "")
     weak = summary["weakest"]
     slot_labels = _GEAR_LABELS_I18N.get(lang) or _GEAR_LABELS_I18N["es"]
     line2 = ""
@@ -2776,7 +2823,9 @@ def render_arena_card(heroes: list, player_line: str,
             tx, ty, ts = 308 + i * 168, y + 122, 150
             piece = gear.get(slot)
             level = _gear_int(_gear_level_of(piece)) if piece else None
-            if level is None:
+            if level is None and not (
+                    isinstance(piece, dict)
+                    and piece.get("enhancement_level") is not None):
                 d.rounded_rectangle([tx, ty, tx + ts - 1, ty + ts - 1],
                                     radius=20, fill=(70, 66, 62),
                                     outline=(110, 104, 98), width=4)
@@ -2802,31 +2851,33 @@ def render_arena_card(heroes: list, player_line: str,
                                       (255, 240, 224))
             enh = piece.get("enhancement_level") \
                 if isinstance(piece, dict) else None
-            if enh is not None and slot != "weapon":
-                text = f"+{enh}" if isinstance(enh, int) and enh >= 0 \
-                    else str(enh)
+            badge = _enhancement_badge(enh) if slot != "weapon" else None
+            if badge is not None:
+                text, purple = badge
                 bfont = _chief_card_font(24, True)
                 tw = d.textbbox((0, 0), text, font=bfont)[2]
-                bw, bh = tw + 16, 34
+                bw, bh = max(tw + 16, 40), 34
                 bx2, by1 = tx + ts - 6, ty + 6
-                d.rounded_rectangle([bx2 - bw, by1, bx2, by1 + bh],
-                                    radius=14, fill=(255, 248, 240))
+                d.rounded_rectangle(
+                    [bx2 - bw, by1, bx2, by1 + bh], radius=14,
+                    fill=(168, 85, 247) if purple else (255, 248, 240))
                 d.text((bx2 - bw // 2, by1 + 3), text,
-                       font=bfont, fill=INK, anchor="ma")
+                       font=bfont,
+                       fill="white" if purple else INK, anchor="ma")
             d.rounded_rectangle([tx + 4, ty + 106, tx + ts - 5, ty + ts - 5],
                                 radius=12, fill=INK)
             d.text((tx + ts // 2, ty + 112),
-                   f"{_t(lang, 'lvl_abbr')} {level}",
+                   f"{_t(lang, 'lvl_abbr')} {level if level is not None else '—'}",
                    font=_chief_card_font(30, True), fill="white", anchor="ma")
-            # Barra de progreso hasta Nv. 100 (tope visual, nivel real
-            # ya va escrito en la casilla).
+            # Barra: maestría hasta 20 (arma exclusiva hasta 10).
             bar_y = ty + ts + 8
             d.rounded_rectangle([tx, bar_y, tx + ts - 1, bar_y + 14],
                                 radius=7, fill=(52, 44, 38))
-            frac = max(0.0, min(1.0, level / 100))
+            top = 10 if slot == "weapon" else 20
+            frac = max(0.0, min(1.0, (level or 0) / top))
             if frac > 0:
-                fill = (46, 204, 113) if level >= 90 else \
-                    ORANGE if level >= 70 else (230, 57, 70)
+                fill = (46, 204, 113) if frac >= 0.9 else \
+                    ORANGE if frac >= 0.7 else (230, 57, 70)
                 d.rounded_rectangle(
                     [tx, bar_y, tx + max(14, int(ts * frac)) - 1, bar_y + 14],
                     radius=7, fill=fill)

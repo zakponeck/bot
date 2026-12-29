@@ -20,7 +20,7 @@ HEROES = [
 def test_summary_counts_avg_weakest():
     s = _arena_summary(HEROES)
     assert s["counts"]["infantry"] == 1 and s["counts"]["lancer"] == 1
-    assert s["avg"] == 85
+    assert s["avg"] == 82  # sin arma (otra escala)
     assert s["weakest"] == ("Karol", "boots", 40)
 
 
@@ -59,3 +59,33 @@ def test_all_hero_assets_present():
     for slug in ("mia", "gatot", "eleonora", "dominic", "eleanor",
                  "balor", "luca", "aurora"):
         assert f"exclusive-{slug}.png" in gear
+
+
+def test_mapeo_oracle_maestria_e_insignia():
+    """Oracle WahNah: abajo maestría (15), insignia 1/79/100."""
+    from cogs.tka_oracle import (
+        _enhancement_badge, _gear_tile_bg, _parse_hero,
+        _parse_hero_gear_item)
+    piece = _parse_hero_gear_item({
+        "slot": "gloves", "enhancement_level": 101, "refine_level": 11,
+        "gear_level": 101, "quality_key": "mythic", "red": True})
+    assert piece["level"] == "11" and piece["refine_level"] == 11
+    assert _enhancement_badge(101) == ("1", False)
+    assert _enhancement_badge(179) == ("79", True)
+    assert _enhancement_badge(199) == ("99", False)
+    assert _enhancement_badge(200) == ("100", False)
+    assert _enhancement_badge(100) == ("100", False)
+    # Rojo manda sobre quality=mythic (botas +179 salían doradas).
+    assert _gear_tile_bg(piece) == (168, 42, 48)
+    hero = _parse_hero({
+        "name": "Gregory", "level": 80, "stars": 4, "troop": 1,
+        "skill_levels": [{"id": 3, "level": 5}, {"id": 1, "level": 5},
+                         {"id": 2, "level": 5}],
+        "exclusive_gear": {"level": 6, "slot": "weapon"},
+        "gear": [{"slot": "helmet", "enhancement_level": 100,
+                  "refine_level": 10, "gear_level": 100,
+                  "quality_key": "mythic", "red": False, "troop": 1}]})
+    assert hero["troop"] == "infantry"  # código numérico -> conocido
+    assert hero["skills"] == "5-5-5"
+    assert hero["gear"]["weapon"]["level"] == "6"
+    assert hero["gear"]["helmet"]["level"] == "10"
