@@ -3120,6 +3120,564 @@ def _fit_text(draw, text: str, font, max_w: int) -> str:
     return text + "…" if text else text
 
 
+
+# --- Tablas estilo Oracle en colores TKA (/tablas) ------------------------
+# Brandon pidió las tablas de Oracle (Leaderboard Standings, Progression,
+# Prep Rating, Crowns) igual de diseño, cambiando solo el color a
+# naranja/negro TKA y que diga TKA BOT. Datos honestos con la llave
+# gratis: rankings sí (ranks.leaderboards + /stats), progresión solo
+# desde los snapshots propios del bot (la API no da historial pasado),
+# prep rating y coronas NO están en la API gratis: se marcan no
+# disponibles, nunca se inventan. Rango global y edad del dato tampoco
+# vienen documentados: salen "—".
+_ORACLE_BOARD_GROUPS = (
+    ("CORE", (
+        ("personal_power", "Personal Power", "power"),
+        ("kills", "Kill Count", "power"),
+        ("furnace", "Furnace Level", "raw"),
+        ("rebel_conquest", "Rebel Conquest Stage", "num"),
+    )),
+    ("THE LABYRINTH", (
+        ("labyrinth", "The Labyrinth", "num"),
+        ("land_of_heroes", "Land of Heroes", "num"),
+        ("cave_of_monsters", "Cave of Monsters", "num"),
+        ("charm_mine", "Charm Mine", "num"),
+        ("research_center", "Research Center", "num"),
+        ("gear_forge", "Gear Forge", "num"),
+        ("gaia_heart", "Gaia Heart", "num"),
+    )),
+    ("HEROES AND PETS", (
+        ("hero_power", "Hero Power", "power"),
+        ("hero_total", "Hero's Total Power", "power"),
+        ("pet_power", "Total Pet Power", "power"),
+        ("master_power", "Master Total Power", "power"),
+    )),
+    ("ISLAND", (
+        ("island_prosperity", "Island Prosperity", "num"),
+    )),
+    ("OTHER", (
+        ("troop_power", "Troops Power", "power"),
+        ("building_power", "Building Power", "power"),
+        ("research_power", "Science Power", "power"),
+        ("chief_gear", "Chief Gear Power", "power"),
+        ("chief_charm", "Chief Charm Power", "power"),
+        ("migrant_score", "Transfer Score", "power"),
+        ("hero_equip", "Hero Power with Exclusive Gear", "power"),
+        ("hero_gear_power", "Normal Hero Gear Power", "power"),
+    )),
+)
+_BOARD_ALIASES = {
+    "personal_power": ("personal_power", "power"),
+    "kills": ("kills", "kill_count"),
+    "furnace": ("furnace", "furnace_level"),
+    "hero_total": ("hero_total", "hero_total_power"),
+    "master_power": ("master_power", "expert_power", "master_total_power"),
+    "chief_gear": ("chief_gear", "chief_gear_power"),
+    "chief_charm": ("chief_charm", "chief_charm_power"),
+    "migrant_score": ("migrant_score", "transfer_score"),
+    "hero_equip": ("hero_equip", "hero_with_exclusive_gear",
+                   "hero_power_with_exclusive_gear"),
+}
+
+
+def _board_entries(player, data):
+    """{clave_normalizada: fila} de ranks.leaderboards y leaderboards."""
+    out = {}
+    ranks = player.get("ranks") if isinstance(player.get("ranks"), dict) else {}
+    for source in (ranks.get("leaderboards"), player.get("leaderboards"),
+                   (data or {}).get("leaderboards")):
+        for row in _as_list(source):
+            if not isinstance(row, dict):
+                continue
+            key = str(_ci_get(row, "name", "key", "board", "type") or "")
+            key = key.strip().lower().replace(" ", "_").replace("-", "_")
+            if key and key not in out:
+                out[key] = row
+    return out
+
+
+def _rankings_rows(player, data=None, stats_data=None):
+    """Filas (grupo, etiqueta, valor, rango_estado) estilo Oracle.
+
+    Valor/rango salen de leaderboards, de /stats o de campos base;
+    lo que no venga sale "—", nunca inventado."""
+    player = player if isinstance(player, dict) else {}
+    ranks = player.get("ranks") if isinstance(player.get("ranks"), dict) else {}
+    stats = (stats_data or {}).get("stats") if isinstance(stats_data, dict) else {}
+    stats = stats if isinstance(stats, dict) else {}
+    boards = _board_entries(player, data)
+    core_rank = {"personal_power": "power_rank", "kills": "kills_rank",
+                 "furnace": "furnace_rank", "labyrinth": "labyrinth_rank",
+                 "migrant_score": "migrant_rank"}
+    core_value = {"personal_power": player.get("power"),
+                  "kills": player.get("kills"),
+                  "furnace": player.get("furnace_level"),
+                  "labyrinth": _labyrinth_score(player, data or {}),
+                  "migrant_score": _ci_get(ranks, "migrant_score",
+                                           "transfer_score")}
+    rows = []
+    for group, boards_def in _ORACLE_BOARD_GROUPS:
+        for key, label, fmt in boards_def:
+            aliases = _BOARD_ALIASES.get(key, (key,))
+            value = rank = None
+            for alias in aliases:
+                row = boards.get(alias)
+                if row:
+                    if value is None:
+                        value = _ci_get(row, "value", "score", "total")
+                    if rank is None:
+                        rank = _ci_get(row, "state_rank", "rank")
+                item = stats.get(alias)
+                if isinstance(item, dict):
+                    if value is None:
+                        value = item.get("value")
+                    if rank is None:
+                        rank = item.get("rank")
+            if value is None:
+                value = core_value.get(key)
+            if rank is None and key in core_rank:
+                rank = _ci_get(ranks, core_rank[key])
+            if fmt == "power":
+                value_s = _power(value)
+            elif fmt == "raw":
+                value_s = str(value) if value not in (None, "") else "—"
+            else:
+                value_s = _num(value)
+            rows.append((group, label, value_s,
+                         _rank_pos(rank) or "—"))
+    return rows
+
+
+def _tablas_header(d, img, eyebrow, name, right_top=None, avatar_bytes=None):
+    """Cabecera estilo Oracle en naranja/negro TKA."""
+    ORANGE, AMBER, LIGHT = (255, 122, 0), (255, 176, 0), (255, 226, 196)
+    ax, ay, asz = 56, 48, 96
+    pasted = False
+    if avatar_bytes:
+        try:
+            import io as _io
+            from PIL import Image
+            _paste_cover(img, Image.open(_io.BytesIO(avatar_bytes)),
+                         ax, ay, asz, asz, radius=48)
+            pasted = True
+        except Exception:
+            pasted = False
+    if not pasted:
+        d.ellipse([ax, ay, ax + asz - 1, ay + asz - 1], fill=(52, 30, 10),
+                  outline=ORANGE, width=4)
+        d.text((ax + asz // 2, ay + 18), (_plain(name)[:1] or "?").upper(),
+               font=_chief_card_font(52, True), fill=AMBER, anchor="ma")
+    else:
+        d.ellipse([ax, ay, ax + asz - 1, ay + asz - 1],
+                  outline=ORANGE, width=4)
+    d.text((176, 52), eyebrow, font=_chief_card_font(26, True), fill=AMBER)
+    d.text((176, 86), _fit_text(d, _plain(name), _chief_card_font(46, True),
+                                 700 if right_top else 960),
+           font=_chief_card_font(46, True), fill="white")
+    if right_top:
+        for i, (label, value) in enumerate(right_top):
+            x = 920 + i * 150
+            d.text((x, 52), label, font=_chief_card_font(22, True),
+                   fill=LIGHT, anchor="ma")
+            d.text((x, 82), str(value), font=_chief_card_font(44, True),
+                   fill=ORANGE if i else "white", anchor="ma")
+
+
+def _tablas_footer(d, W, H, note):
+    d.text((56, H - 52), "TKA BOT", font=_chief_card_font(24, True),
+           fill=(255, 176, 0))
+    d.text((W - 56, H - 52),
+           _fit_text(d, _plain(note), _chief_card_font(22, True), 820),
+           font=_chief_card_font(22, True), fill=(255, 226, 196),
+           anchor="ra")
+
+
+def render_rankings_card(player, data=None, stats_data=None,
+                         avatar_bytes=None) -> bytes | None:
+    """Leaderboard Standings estilo Oracle, naranja/negro, TKA BOT."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    rows = _rankings_rows(player, data, stats_data)
+    groups = []
+    for group, *_ in rows:
+        if group not in groups:
+            groups.append(group)
+    W = 1200
+    H = 250 + len(rows) * 54 + len(groups) * 52 + 90
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    name = f"{player.get('nick_name') or 'Jugador'}  •  State {player.get('kid', '—')}"
+    top10 = sum(1 for *_x, r in rows
+                if r.startswith("#") and r[1:].isdigit() and int(r[1:]) <= 10)
+    _tablas_header(d, img, "LEADERBOARD STANDINGS", name,
+                   (("BOARDS", len(rows)), ("IN TOP 10", top10)),
+                   avatar_bytes)
+    y = 176
+    for x, label in ((56, "BOARD"), (560, "SCORE"), (760, "STATE"),
+                     (920, "GLOBAL"), (1144, "AGE")):
+        d.text((x, y), label, font=_chief_card_font(22, True),
+               fill=(255, 226, 196), anchor="ra" if x > 900 else "la")
+    y += 44
+    current = None
+    for group, label, value, rank in rows:
+        if group != current:
+            current = group
+            d.rounded_rectangle([42, y, 1158, y + 44], radius=14,
+                                fill=(52, 30, 10, 235))
+            d.text((56, y + 8), group, font=_chief_card_font(24, True),
+                   fill=(255, 176, 0))
+            y += 52
+        d.text((56, y + 6),
+               _fit_text(d, label, _chief_card_font(28, True), 490),
+               font=_chief_card_font(28, True), fill="white")
+        d.text((560, y + 6), value, font=_chief_card_font(28, True),
+               fill="white")
+        d.text((760, y + 6), rank, font=_chief_card_font(28, True),
+               fill=(255, 122, 0))
+        if rank.startswith("#"):
+            d.line([(760, y + 46), (830, y + 46)],
+                   fill=(255, 122, 0), width=3)
+        d.text((920, y + 6), "—", font=_chief_card_font(28, True),
+               fill=(160, 140, 120))
+        d.text((1144, y + 6), "—", font=_chief_card_font(28, True),
+               fill=(160, 140, 120), anchor="ra")
+        y += 54
+    _tablas_footer(d, W, H, "Global/edad: no vienen en la API gratis • "
+                            "Whiteout Stats, puede llevar ~1 h de retraso")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _progression_metrics(player, data=None):
+    ranks = player.get("ranks") if isinstance(player.get("ranks"), dict) else {}
+    return {
+        "power": _int0(player.get("power")) or None,
+        "labyrinth": _labyrinth_score(player, data or {}),
+        "kills": _int0(player.get("kills")) or None,
+        "transfer": (_int0(_ci_get(ranks, "migrant_score",
+                                   "transfer_score")) or None),
+    }
+
+
+def _record_progression(fid, player, data=None):
+    """Snapshot propio de progresión (la API no da historial pasado).
+    Máximo uno cada 6 h por jugador para no inflar la base."""
+    metrics = _progression_metrics(player, data)
+    if not any(metrics.values()):
+        return
+    alliance = _alliance_dict(player)
+    try:
+        with closing(_secrets_db()) as conn:
+            last = conn.execute(
+                "SELECT MAX(ts) FROM tka_progression_snapshots WHERE fid=?",
+                (int(fid),)).fetchone()[0]
+            if last and time.time() - float(last) < 6 * 3600:
+                return
+            conn.execute(
+                "INSERT OR REPLACE INTO tka_progression_snapshots "
+                "VALUES (?,?,?,?,?,?,?)",
+                (int(fid), time.time(), metrics["power"],
+                 metrics["labyrinth"], metrics["kills"],
+                 metrics["transfer"], alliance.get("abbr") or ""))
+            conn.commit()
+    except sqlite3.Error:
+        pass
+
+
+def _progression_rows(fid):
+    try:
+        with closing(_secrets_db()) as conn:
+            rows = conn.execute(
+                "SELECT ts, power, labyrinth, kills, transfer, alliance "
+                "FROM tka_progression_snapshots WHERE fid=? ORDER BY ts",
+                (int(fid),)).fetchall()
+            conn.commit()
+        return rows
+    except sqlite3.Error:
+        return []
+
+
+def render_progression_card(name, rows, avatar_bytes=None) -> bytes | None:
+    """Progression estilo Oracle con snapshots propios del bot."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    rows = [r for r in (rows or [])]
+    W, H = 1200, 1240
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    counts = " • ".join(
+        f"{sum(1 for r in rows if r[i] is not None)} {label}"
+        for i, label in ((1, "power"), (2, "the labyrinth"),
+                         (3, "kill count"), (4, "transfer score"))
+        if any(r[i] is not None for r in rows))
+    _tablas_header(d, img, "PROGRESSION", name, None, avatar_bytes)
+    if rows:
+        first = datetime.fromtimestamp(rows[0][0], timezone.utc)
+        last = datetime.fromtimestamp(rows[-1][0], timezone.utc)
+        sub = (f"{first:%Y-%m-%d} → {last:%Y-%m-%d}  •  {counts} snapshots"
+               if counts else f"{first:%Y-%m-%d} → {last:%Y-%m-%d}")
+    else:
+        sub = "Sin snapshots todavía"
+    d.text((176, 140), _fit_text(d, sub, _chief_card_font(24, True), 960),
+           font=_chief_card_font(24, True), fill=(255, 226, 196))
+    series = (("POWER", 1, (255, 122, 0), _power),
+              ("THE LABYRINTH", 2, (255, 176, 0), _num),
+              ("KILL COUNT", 3, (255, 90, 60), _power),
+              ("TRANSFER SCORE", 4, (255, 205, 90), _num))
+    y = 210
+    for label, idx, colour, fmt in series:
+        pts = [(r[0], r[idx]) for r in rows if r[idx] is not None]
+        d.rounded_rectangle([42, y, 1158, y + 205], radius=24,
+                            fill=(14, 11, 10, 222),
+                            outline=(255, 122, 0, 150), width=3)
+        d.text((66, y + 14), label, font=_chief_card_font(24, True),
+               fill=colour)
+        if not pts:
+            d.text((66, y + 80), "Sin datos guardados todavía",
+                   font=_chief_card_font(28, True), fill=(160, 140, 120))
+        else:
+            x0, x1, y0, y1 = 90, 1110, y + 60, y + 150
+            t0, t1 = pts[0][0], pts[-1][0]
+            vmin = min(v for _t, v in pts)
+            vmax = max(v for _t, v in pts)
+            span_t = max(t1 - t0, 1)
+            span_v = max(vmax - vmin, 1)
+            xy = [(x0 + (t - t0) / span_t * (x1 - x0),
+                   y1 - (v - vmin) / span_v * (y1 - y0)) for t, v in pts]
+            if len(xy) > 1:
+                d.polygon([(x0, y1)] + xy + [(x1, y1)],
+                          fill=colour + (45,))
+                d.line(xy, fill=colour, width=4)
+            for px, py in xy:
+                d.ellipse([px - 6, py - 6, px + 6, py + 6], fill=colour)
+            d.text((66, y + 158), fmt(pts[0][1]),
+                   font=_chief_card_font(24, True), fill="white")
+            d.text((66, y + 182),
+                   datetime.fromtimestamp(pts[0][0], timezone.utc)
+                   .strftime("%b %d"),
+                   font=_chief_card_font(20, True), fill=(255, 226, 196))
+            d.text((1134, y + 182),
+                   datetime.fromtimestamp(pts[-1][0], timezone.utc)
+                   .strftime("%b %d"),
+                   font=_chief_card_font(20, True), fill=(255, 226, 196),
+                   anchor="ra")
+            delta = pts[-1][1] - pts[0][1]
+            d.text((1134, y + 158),
+                   f"{fmt(pts[-1][1])}  ({'+' if delta >= 0 else ''}"
+                   f"{fmt(delta) if delta >= 0 else '-' + fmt(-delta)})",
+                   font=_chief_card_font(24, True), fill=colour, anchor="ra")
+        y += 225
+    note = ("Snapshots propios de TKA BOT desde que se usa /tablas; "
+            "la API gratis no da el historial pasado")
+    if len(rows) < 2:
+        note = "Primer snapshot guardado hoy; la gráfica crece con /tablas"
+    _tablas_footer(d, W, H, note)
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_unavailable_card(eyebrow, name, subtitle, reason,
+                            avatar_bytes=None) -> bytes | None:
+    """Prep Rating / Crowns estilo Oracle, marcados no disponibles."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    W, H = 1200, 560
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    _tablas_header(d, img, eyebrow, name, None, avatar_bytes)
+    d.text((176, 140), _fit_text(d, _plain(subtitle),
+                                 _chief_card_font(26, True), 960),
+           font=_chief_card_font(26, True), fill=(255, 226, 196))
+    d.rounded_rectangle([42, 210, 1158, 450], radius=28,
+                        fill=(14, 11, 10, 222),
+                        outline=(255, 122, 0, 180), width=3)
+    d.text((600, 250), "—", font=_chief_card_font(90, True),
+           fill=(255, 122, 0), anchor="ma")
+    lines, line = [], ""
+    for word in _plain(reason).split():
+        if d.textlength(line + " " + word,
+                        font=_chief_card_font(28, True)) > 1020:
+            lines.append(line)
+            line = word
+        else:
+            line = (line + " " + word).strip()
+    if line:
+        lines.append(line)
+    for i, text in enumerate(lines[:4]):
+        d.text((600, 360 + i * 36), text,
+               font=_chief_card_font(28, True), fill="white", anchor="ma")
+    _tablas_footer(d, W, H, "No disponible con la llave gratis • "
+                            "no se inventa")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+# --- Menú de jugador estilo Oracle (/perfil) ------------------------------
+# Brandon pidió el menú desplegable de Oracle (Overview / Heroes /
+# Standings / History / Redemptions) en colores TKA, sin nada de pago:
+# fuera Events (Oracle+), Crowns y Prep Rating (no salen gratis).
+# History = snapshots propios; Redemptions = registro local de canjes
+# del propio TKA bot (db/giftcode.sqlite), nunca datos inventados.
+PLAYER_MENU_PAGES = (
+    ("overview", "Overview", "Resumen: poder, horno, kills, alianza"),
+    ("heroes", "Heroes & Gear", "Arena Lineup: 5 héroes y su equipo"),
+    ("standings", "Standings", "Rankings del estado, tabla por tabla"),
+    ("history", "History", "Progresión con snapshots propios"),
+    ("redemptions", "Redemptions", "Canjes de códigos en TKA BOT"),
+)
+
+
+def render_overview_card(player, data, fid, avatar_bytes=None) -> bytes | None:
+    """Overview estilo Oracle, naranja/negro, pie TKA BOT."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    player = player if isinstance(player, dict) else {}
+    alliance = _alliance_dict(player)
+    ranks = player.get("ranks") if isinstance(player.get("ranks"), dict) else {}
+    lab = _labyrinth_score(player, data or {})
+    transfer = _ci_get(ranks, "migrant_score", "transfer_score")
+    office = _player_office(player)
+    W, H = 1200, 900
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    name = player.get("nick_name") or "Jugador"
+    _tablas_header(d, img, "OVERVIEW", name,
+                   (("STATE", player.get("kid", "—")),), avatar_bytes)
+    sub = (f"[{alliance.get('abbr', '—')}] {alliance.get('name', '')}"
+           f"  •  FID {player.get('fid', fid)}"
+           + (f"  •  {office}" if office else ""))
+    d.text((176, 140), _fit_text(d, _plain(sub), _chief_card_font(26, True), 960),
+           font=_chief_card_font(26, True), fill=(255, 226, 196))
+    stats = [
+        ("POWER", _power(player.get("power"))),
+        ("KILLS", _power(player.get("kills"))),
+        ("FURNACE", _furnace(player.get("furnace_level"))),
+        ("VIP", _plain(_vip_text(player.get("vip"))) or "—"),
+        ("LABYRINTH", _num(lab) if lab is not None else "—"),
+        ("TRANSFER SCORE",
+         _num(transfer) if isinstance(transfer, (int, float)) else "—"),
+        ("COORDS", _plain(_coords(player)) or "—"),
+        ("SHIELD", _plain(_shield_text(player)) or "—"),
+        ("ALLIANCE", f"[{alliance.get('abbr', '—')}]"),
+    ]
+    for i, (label, value) in enumerate(stats):
+        x = 42 + (i % 3) * 378
+        y = 210 + (i // 3) * 190
+        d.rounded_rectangle([x, y, x + 356, y + 168], radius=28,
+                            fill=(14, 11, 10, 222),
+                            outline=(255, 122, 0, 170), width=3)
+        d.text((x + 28, y + 22), label, font=_chief_card_font(24, True),
+               fill=(255, 176, 0))
+        size = 46 if len(str(value)) <= 10 else 34
+        d.text((x + 28, y + 66),
+               _fit_text(d, str(value), _chief_card_font(size, True), 300),
+               font=_chief_card_font(size, True), fill="white")
+    _tablas_footer(d, W, H, "Whiteout Stats (gratis), puede llevar "
+                            "~1 h de retraso")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _redemption_summary(fid, users_db="db/users.sqlite",
+                        gift_db="db/giftcode.sqlite"):
+    """Canjes locales de un FID en el propio TKA bot. Solo lectura."""
+    out = {"registered": False, "ok": 0, "failed": 0, "total": 0,
+           "recent": []}
+    try:
+        with closing(sqlite3.connect(users_db, timeout=30.0)) as conn:
+            out["registered"] = conn.execute(
+                "SELECT 1 FROM users WHERE fid = ?",
+                (int(fid),)).fetchone() is not None
+    except sqlite3.Error:
+        pass
+    try:
+        with closing(sqlite3.connect(gift_db, timeout=30.0)) as conn:
+            rows = conn.execute(
+                "SELECT giftcode, status, last_attempt_at "
+                "FROM user_giftcodes WHERE fid = ? "
+                "ORDER BY last_attempt_at DESC", (int(fid),)).fetchall()
+        ok = {"SUCCESS", "RECEIVED", "SAME TYPE EXCHANGE"}
+        out["total"] = len(rows)
+        out["ok"] = sum(1 for _c, st, _t2 in rows if st in ok)
+        out["failed"] = out["total"] - out["ok"]
+        out["recent"] = [(str(c), str(st), str(t or "")[:10])
+                         for c, st, t in rows[:8]]
+    except sqlite3.Error:
+        pass
+    return out
+
+
+def render_redemptions_card(name, summary, avatar_bytes=None) -> bytes | None:
+    """Redemptions estilo Oracle con el registro local de TKA BOT."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    summary = summary or {}
+    W, H = 1200, 980
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    _tablas_header(d, img, "REDEMPTIONS", name, None, avatar_bytes)
+    registered = bool(summary.get("registered"))
+    status = ("Canjeando en TKA BOT" if registered
+              else "No registrado en TKA BOT")
+    d.text((176, 140), status, font=_chief_card_font(30, True),
+           fill=(255, 176, 0) if registered else (255, 90, 60))
+    boxes = (("CANJEADOS", summary.get("ok", 0)),
+             ("FALLIDOS", summary.get("failed", 0)),
+             ("TOTAL", summary.get("total", 0)))
+    for i, (label, value) in enumerate(boxes):
+        x = 42 + i * 378
+        d.rounded_rectangle([x, 210, x + 356, 378], radius=28,
+                            fill=(14, 11, 10, 222),
+                            outline=(255, 122, 0, 170), width=3)
+        d.text((x + 28, 232), label, font=_chief_card_font(24, True),
+               fill=(255, 176, 0))
+        d.text((x + 28, 276), _num(value),
+               font=_chief_card_font(56, True), fill="white")
+    d.text((56, 430), "ÚLTIMOS CÓDIGOS", font=_chief_card_font(26, True),
+           fill=(255, 176, 0))
+    recent = summary.get("recent") or []
+    if not recent:
+        d.text((56, 490),
+               "Sin canjes registrados todavía en este bot"
+               if registered else
+               "Este jugador no está en el registro de canjes",
+               font=_chief_card_font(30, True), fill=(255, 226, 196))
+    y = 480
+    for code, st, when in recent[:8]:
+        ok = st in ("SUCCESS", "RECEIVED", "SAME TYPE EXCHANGE")
+        d.text((56, y), _fit_text(d, _plain(code),
+                                  _chief_card_font(30, True), 520),
+               font=_chief_card_font(30, True), fill="white")
+        d.text((620, y), "OK" if ok else _plain(st)[:22],
+               font=_chief_card_font(30, True),
+               fill=(120, 220, 120) if ok else (255, 90, 60))
+        d.text((1144, y), when, font=_chief_card_font(26, True),
+               fill=(255, 226, 196), anchor="ra")
+        y += 52
+    _tablas_footer(d, W, H, "Registro local de canjes de TKA BOT")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _comparar_tile(img, draw, x: int, y: int, size: int, piece: dict | None,
                    lang: str = "es") -> None:
     """Una casilla pequeña de equipo de gobernador para /comparar (como
@@ -4611,6 +5169,10 @@ def _secrets_db():
     conn.execute("CREATE TABLE IF NOT EXISTS tka_member_snapshot "
                  "(fid INTEGER PRIMARY KEY, nickname TEXT, furnace_lv INTEGER, "
                  "power INTEGER, alliance TEXT, seen_at REAL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tka_progression_snapshots "
+                 "(fid INTEGER, ts REAL, power INTEGER, labyrinth INTEGER, "
+                 "kills INTEGER, transfer INTEGER, alliance TEXT, "
+                 "PRIMARY KEY (fid, ts))")
     conn.execute("CREATE TABLE IF NOT EXISTS tka_weekly_snapshot "
                  "(ts REAL, fid INTEGER, nickname TEXT, furnace_lv INTEGER, "
                  "power INTEGER, alliance TEXT, PRIMARY KEY (ts, fid))")
@@ -5435,6 +5997,44 @@ class _RefreshView(discord.ui.View):
         await self.cog._do_refresh(interaction, self)
 
 
+
+class _PlayerMenuView(discord.ui.View):
+    """Menú desplegable estilo Oracle para /perfil.
+
+    Cambiar de página edita la misma tarjeta con datos ya pedidos
+    (no gasta cuota); solo Refrescar vuelve a consultar, y solo quien
+    pidió la tarjeta puede refrescarla."""
+    def __init__(self, cog, ctx, page="overview"):
+        super().__init__(timeout=900)
+        self.cog, self.ctx, self.page = cog, ctx, page
+        select = discord.ui.Select(
+            placeholder="Overview",
+            options=[
+                discord.SelectOption(label=label, value=value,
+                                     description=desc,
+                                     default=(value == page))
+                for value, label, desc in PLAYER_MENU_PAGES
+            ], row=0)
+        select.callback = self._on_select
+        self.add_item(select)
+        btn = discord.ui.Button(
+            label="🔄 Refrescar", style=discord.ButtonStyle.primary, row=1)
+        btn.callback = self._on_refresh
+        self.add_item(btn)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        page = interaction.data["values"][0]
+        await self.cog._perfil_show(interaction, self, page)
+
+    async def _on_refresh(self, interaction: discord.Interaction):
+        if interaction.user.id != self.ctx.get("owner_id"):
+            await interaction.response.send_message(
+                "Solo quien pidió esta tarjeta puede refrescarla "
+                "(cuida la cuota gratuita).", ephemeral=True)
+            return
+        await self.cog._perfil_refresh(interaction, self)
+
+
 class TkaOracle(commands.Cog):
     """Comandos estilo Oracle (jugador, alianza, estado, SvS, mapa)."""
 
@@ -5669,7 +6269,9 @@ class TkaOracle(commands.Cog):
     async def _send_file(self, interaction: discord.Interaction,
                          png: bytes, filename: str, content: str, view=None):
         """Manda un PNG como archivo adjunto (la tarjeta de imagen del
-        equipo). Best-effort: si falla, solo queda registrado."""
+        equipo). Si falla el envío de la imagen, manda el texto como
+        respaldo para no dejar el comando sin respuesta (fix mini-2:
+        foto de Boruta que no salía)."""
         try:
             import io
             file = discord.File(io.BytesIO(png), filename=filename)
@@ -5679,6 +6281,14 @@ class TkaOracle(commands.Cog):
                 await interaction.response.send_message(file=file, content=content, view=view)
         except Exception as exc:
             logger.warning("TKA Oracle: no se pudo mandar la imagen: %s", exc)
+            try:
+                texto = (content or "No se pudo mandar la imagen.")[:1900]
+                if interaction.response.is_done():
+                    await interaction.followup.send(content=texto, view=view)
+                else:
+                    await interaction.response.send_message(content=texto, view=view)
+            except Exception:
+                logger.warning("TKA Oracle: tampoco se pudo mandar el respaldo de texto")
 
     def _refresh_view(self, interaction, command, jugador, lang="es"):
         uid = getattr(getattr(interaction, "user", None), "id", None)
@@ -6530,7 +7140,7 @@ class TkaOracle(commands.Cog):
             # héroe según la documentación de Whiteout Stats.
             params = {"include": "base,heroes"}
             if refresh:
-                params["wait"] = 60
+                params["wait"] = 20
             status, data = await self._get(
                 f"/players/{fid}", params, no_cache=refresh
             )
@@ -6550,13 +7160,13 @@ class TkaOracle(commands.Cog):
                 # guarda sus propios barridos y su "Refresh lineup" la
                 # re-escanea en vivo desde el juego. Whiteout Stats
                 # ofrece lo mismo con `wait`: retiene la llamada hasta
-                # que termina la búsqueda en vivo (hasta 60 s; cabe en
-                # el timeout de 75 s del cliente). Un solo reintento y
+                # que termina la búsqueda en vivo (wait=20: 60 s se
+                # percibía como «no responde», fix mini-2). Un solo reintento y
                 # solo cuando la primera llamada no trajo héroes. Si
                 # sigue sin haber nada, se dice que no hay datos: nunca
                 # se inventa una alineación.
                 status2, data2 = await self._get(
-                    f"/players/{fid}", {"include": "base,heroes", "wait": 60}
+                    f"/players/{fid}", {"include": "base,heroes", "wait": 20}
                 )
                 if status2 == 200 and isinstance(data2, dict):
                     last_data = data2
@@ -6656,6 +7266,246 @@ class TkaOracle(commands.Cog):
     @arena.autocomplete("jugador")
     async def _arena_autocomplete(self, interaction: discord.Interaction, current: str):
         return await self._jugador_autocomplete(interaction, current)
+
+    @app_commands.command(name="tablas", description="Tablas estilo Oracle en TKA: rankings, progresión, prep rating y coronas de un jugador.")
+    @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply(timeout=90)
+    async def tablas(self, interaction: discord.Interaction, jugador: str):
+        await self._tablas_impl(interaction, jugador)
+
+    async def _tablas_impl(self, interaction, jugador: str):
+        if not interaction.response.is_done():
+            await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        fid, error, note = await self._resolve_fid(jugador, lang)
+        if error:
+            await self._send(interaction, _error_embed(
+                _t(lang, "err_not_found_t"), error, lang))
+            return
+        status, data = await self._get(
+            f"/players/{fid}", {"include": "base,ranks"})
+        try:
+            _st, stats_data = await asyncio.wait_for(
+                self._get(f"/players/{fid}/stats"), timeout=8)
+        except Exception:
+            _st, stats_data = 503, None
+        if status != 200 or not isinstance(data, dict):
+            await self._send(interaction, self._api_error(
+                status, _t(lang, "what_player", fid=fid), lang))
+            return
+        p = _player_from(data)
+        stats_data = stats_data if _st == 200 else None
+        await asyncio.to_thread(_record_progression, fid, p, data)
+        rows = await asyncio.to_thread(_progression_rows, fid)
+        avatar_url = p.get("avatar_url") or p.get("avatar")
+        if not avatar_url:
+            avatar_url = await asyncio.to_thread(
+                self._stored_avatar_url, fid)
+        avatar_bytes = await self._fetch_avatar_bytes(avatar_url)
+        name = p.get("nick_name") or "Jugador"
+        cards = [
+            ("rankings", lambda: render_rankings_card(
+                p, data, stats_data, avatar_bytes)),
+            ("progresion", lambda: render_progression_card(
+                name, rows, avatar_bytes)),
+            ("prep-rating", lambda: render_unavailable_card(
+                "PREP RATING", name, "SvS prep performance · 0-100",
+                "El rating de preparación no está en la API gratis "
+                "(puntos prep en vivo = Frosty). Usa /prep para la "
+                "cuenta atrás y el último SvS.", avatar_bytes)),
+            ("coronas", lambda: render_unavailable_card(
+                "CROWNS", name, "Coronas, reinados y conquistas",
+                "La API gratis no da coronas por jugador. Usa "
+                "/svs-historial para el rey del estado cuando se "
+                "conoce.", avatar_bytes)),
+        ]
+        caption = (f"Tablas de **{name}** • Estado {p.get('kid', '—')} • "
+                   f"FID {p.get('fid', fid)}\n"
+                   f"{_source_confidence_text(data, p, lang)}")
+        if note:
+            caption = f"{caption}\n{note}"
+        sent = False
+        for slug, render in cards:
+            try:
+                png = await asyncio.to_thread(render)
+            except Exception as exc:
+                logger.warning("TKA Oracle: tabla %s falló: %s", slug, exc)
+                png = None
+            if png:
+                await self._send_file(
+                    interaction, png, f"tablas-{slug}-{fid}.png",
+                    caption if not sent else "")
+                sent = True
+        if not sent:
+            await self._send(interaction, _error_embed(
+                _t(lang, "err_generic_t"), _t(lang, "err_generic_x"), lang))
+
+    @tablas.autocomplete("jugador")
+    async def _tablas_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    # -- /perfil (menú de jugador estilo Oracle, sin pago) --
+
+    @app_commands.command(name="perfil", description="Menú de jugador estilo Oracle: Overview, Heroes, Standings, History y Redemptions.")
+    @app_commands.describe(jugador="Nombre (si está en TKA/ZUO/tka) o FID del jugador")
+    @_always_reply(timeout=90)
+    async def perfil(self, interaction: discord.Interaction, jugador: str):
+        await self._perfil_impl(interaction, jugador)
+
+    async def _perfil_fetch(self, fid, refresh=False):
+        params = {"include": "base,ranks,heroes,chief_gear,troops"}
+        if refresh:
+            params["wait"] = 60
+        status, data = await self._get(
+            f"/players/{fid}", params, no_cache=refresh)
+        try:
+            _st, stats_data = await asyncio.wait_for(
+                self._get(f"/players/{fid}/stats", no_cache=refresh),
+                timeout=20 if refresh else 8)
+        except Exception:
+            _st, stats_data = 503, None
+        return status, data, (stats_data if _st == 200 else None)
+
+    async def _perfil_impl(self, interaction, jugador: str):
+        if not interaction.response.is_done():
+            await interaction.response.defer(thinking=True)
+        lang = self._lang(interaction)
+        fid, error, note = await self._resolve_fid(jugador, lang)
+        if error:
+            await self._send(interaction, _error_embed(
+                _t(lang, "err_not_found_t"), error, lang))
+            return
+        status, data, stats_data = await self._perfil_fetch(fid)
+        if status != 200 or not isinstance(data, dict):
+            await self._send(interaction, self._api_error(
+                status, _t(lang, "what_player", fid=fid), lang))
+            return
+        p = _player_from(data)
+        await asyncio.to_thread(_record_progression, fid, p, data)
+        avatar_url = p.get("avatar_url") or p.get("avatar")
+        if not avatar_url:
+            avatar_url = await asyncio.to_thread(
+                self._stored_avatar_url, fid)
+        ctx = {
+            "fid": fid, "jugador": jugador, "lang": lang, "note": note,
+            "player": p, "data": data, "stats_data": stats_data,
+            "avatar_bytes": await self._fetch_avatar_bytes(avatar_url),
+            "owner_id": getattr(getattr(interaction, "user", None),
+                                "id", None),
+        }
+        view = _PlayerMenuView(self, ctx, "overview")
+        png = await self._perfil_page_png(ctx, "overview")
+        if not png:
+            await self._send(interaction, _error_embed(
+                _t(lang, "err_generic_t"), _t(lang, "err_generic_x"), lang))
+            return
+        await self._send_file(
+            interaction, png, f"perfil-overview-{fid}.png",
+            self._perfil_caption(ctx), view=view)
+
+    def _perfil_caption(self, ctx):
+        p, fid, lang = ctx["player"], ctx["fid"], ctx["lang"]
+        caption = (f"Perfil de **{p.get('nick_name') or 'Jugador'}** • "
+                   f"Estado {p.get('kid', '—')} • FID {p.get('fid', fid)}\n"
+                   f"{_source_confidence_text(ctx['data'], p, lang)}")
+        if ctx.get("note"):
+            caption = f"{caption}\n{ctx['note']}"
+        return caption
+
+    async def _perfil_page_png(self, ctx, page):
+        p, fid = ctx["player"], ctx["fid"]
+        name = p.get("nick_name") or "Jugador"
+        avatar = ctx.get("avatar_bytes")
+        try:
+            if page == "heroes":
+                heroes = _parse_heroes(p)
+                if heroes:
+                    return await asyncio.to_thread(
+                        render_arena_card, heroes,
+                        _gear_player_line(p, fid),
+                        _labyrinth_score(p, ctx["data"]), ctx["lang"],
+                        _arena_source_plain(ctx["data"], p, ctx["lang"]),
+                        avatar, name)
+                return await asyncio.to_thread(
+                    render_unavailable_card, "HEROES & GEAR", name,
+                    "Arena Lineup",
+                    "Alineación no escaneada u oculta. Pulsa Refrescar "
+                    "para buscarla en vivo.", avatar)
+            if page == "standings":
+                return await asyncio.to_thread(
+                    render_rankings_card, p, ctx["data"],
+                    ctx.get("stats_data"), avatar)
+            if page == "history":
+                rows = await asyncio.to_thread(_progression_rows, fid)
+                return await asyncio.to_thread(
+                    render_progression_card, name, rows, avatar)
+            if page == "redemptions":
+                summary = await asyncio.to_thread(
+                    _redemption_summary, fid)
+                return await asyncio.to_thread(
+                    render_redemptions_card, name, summary, avatar)
+            return await asyncio.to_thread(
+                render_overview_card, p, ctx["data"], fid, avatar)
+        except Exception as exc:
+            logger.warning("TKA Oracle: página %s de /perfil falló: %s",
+                           page, exc)
+            return None
+
+    async def _perfil_show(self, interaction, view, page):
+        await interaction.response.defer()
+        png = await self._perfil_page_png(view.ctx, page)
+        if not png:
+            await interaction.followup.send(
+                "No se pudo dibujar esa página; la tarjeta anterior "
+                "sigue válida.", ephemeral=True)
+            return
+        view.page = page
+        new_view = _PlayerMenuView(self, view.ctx, page)
+        import io
+        file = discord.File(io.BytesIO(png),
+                            filename=f"perfil-{page}-{view.ctx['fid']}.png")
+        await interaction.edit_original_response(
+            content=self._perfil_caption(view.ctx),
+            attachments=[file], view=new_view)
+
+    async def _perfil_refresh(self, interaction, view):
+        ctx = view.ctx
+        key = ("perfil", str(ctx["fid"]))
+        now = time.monotonic()
+        last = self._refresh_last.get(key, 0.0)
+        if now - last < 90:
+            await interaction.response.send_message(
+                f"Espera {int(90 - (now - last))} s para refrescar otra "
+                "vez (Whiteout Stats gratis: 60/min y 5.000/día).",
+                ephemeral=True)
+            return
+        self._refresh_last[key] = now
+        await interaction.response.defer()
+        status, data, stats_data = await self._perfil_fetch(
+            ctx["fid"], refresh=True)
+        if status == 200 and isinstance(data, dict):
+            ctx["data"], ctx["stats_data"] = data, stats_data
+            ctx["player"] = _player_from(data)
+            await asyncio.to_thread(
+                _record_progression, ctx["fid"], ctx["player"], data)
+        png = await self._perfil_page_png(ctx, view.page)
+        if not png:
+            await interaction.followup.send(
+                "No se pudo refrescar; la tarjeta anterior sigue "
+                "válida con su fecha.", ephemeral=True)
+            return
+        import io
+        file = discord.File(
+            io.BytesIO(png),
+            filename=f"perfil-{view.page}-{ctx['fid']}.png")
+        await interaction.edit_original_response(
+            content=self._perfil_caption(ctx), attachments=[file],
+            view=_PlayerMenuView(self, ctx, view.page))
+
+    @perfil.autocomplete("jugador")
+    async def _perfil_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
 
 
     # -- /simular --

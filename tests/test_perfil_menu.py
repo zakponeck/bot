@@ -1,0 +1,72 @@
+"""Menú de jugador estilo Oracle (/perfil), sin pago."""
+import io
+import sqlite3
+
+from PIL import Image
+
+from cogs.tka_oracle import (
+    PLAYER_MENU_PAGES, _PlayerMenuView, _redemption_summary,
+    render_overview_card, render_redemptions_card)
+
+PLAYER = {
+    "nick_name": "Ejemplo", "kid": 2087, "fid": 123456789,
+    "power": 1_040_000_000, "kills": 799_000_000, "furnace_level": 80,
+    "vip": 12, "alliance": {"abbr": "TKA", "name": "TheKingsAssemble"},
+    "ranks": {"labyrinth_rank": 5, "migrant_score": 5_424_204},
+    "labyrinth": 2047,
+}
+
+
+def test_menu_pages_oracle_sin_pago():
+    values = [v for v, _l, _d in PLAYER_MENU_PAGES]
+    assert values == ["overview", "heroes", "standings", "history",
+                      "redemptions"]
+    # Nada de pago: ni Events (Oracle+) ni Crowns ni Prep Rating.
+    assert not {"events", "crowns", "prep"} & set(values)
+
+
+def test_menu_view_select_y_default():
+    view = _PlayerMenuView(cog=None, ctx={"owner_id": 1}, page="heroes")
+    select = view.children[0]
+    assert [o.value for o in select.options] == [
+        v for v, _l, _d in PLAYER_MENU_PAGES]
+    assert [o.value for o in select.options if o.default] == ["heroes"]
+
+
+def test_render_overview_y_redemptions_png():
+    png = render_overview_card(PLAYER, {}, 123456789)
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    assert img.width == 1200
+    colors = img.getcolors(maxcolors=1000000)
+    assert any(r > 200 and 80 < g < 180 and b < 60 for _, (r, g, b) in colors)
+    summary = {"registered": True, "ok": 40, "failed": 2, "total": 42,
+               "recent": [("WOS2027", "SUCCESS", "2026-12-29"),
+                          ("VIEJO", "FAILED", "2026-12-20")]}
+    png2 = render_redemptions_card("Ejemplo", summary)
+    assert Image.open(io.BytesIO(png2)).width == 1200
+    # No registrado no truena.
+    assert render_redemptions_card("Ejemplo", {})
+
+
+def test_redemption_summary_local(tmp_path):
+    users = tmp_path / "users.sqlite"
+    gift = tmp_path / "giftcode.sqlite"
+    with sqlite3.connect(users) as conn:
+        conn.execute("CREATE TABLE users (fid INTEGER)")
+        conn.execute("INSERT INTO users VALUES (123456789)")
+    with sqlite3.connect(gift) as conn:
+        conn.execute("CREATE TABLE user_giftcodes "
+                     "(fid INTEGER, giftcode TEXT, status TEXT, "
+                     "last_attempt_at TEXT)")
+        conn.executemany(
+            "INSERT INTO user_giftcodes VALUES (?,?,?,?)",
+            [(123456789, "A", "SUCCESS", "2026-12-29"),
+             (123456789, "B", "RECEIVED", "2026-12-28"),
+             (123456789, "C", "FAILED", "2026-12-27"),
+             (999, "A", "SUCCESS", "2026-12-29")])
+    out = _redemption_summary(123456789, str(users), str(gift))
+    assert out["registered"] is True
+    assert (out["ok"], out["failed"], out["total"]) == (2, 1, 3)
+    assert out["recent"][0][0] == "A"
+    out2 = _redemption_summary(555, str(users), str(gift))
+    assert out2["registered"] is False and out2["total"] == 0
