@@ -31,7 +31,7 @@ from discord.ext import commands
 logger = logging.getLogger("bot.tka_comandos")
 
 GRUPOS = {
-    "jugador": "Jugador: perfil, arena, equipo, poder, tablas y ubicación.",
+    "jugador": "Jugador: perfil (con héroes), equipo, poder, tablas, simular y ubicación.",
     "estado": "Estado: info, tops, instalaciones, prep y SvS.",
     "alianza": "Alianza: info, colmena, registro y ajustes.",
     "transferencias": "Transferencias: ventana, guía y reclutamiento.",
@@ -50,8 +50,6 @@ MAPA = {
                 "Tarjeta rápida: poder, horno, kills, alianza y foto."),
     "w": ("jugador", "registro",
           "Perfil guardado en el bot por ID (antes /w)."),
-    "arena": ("jugador", "arena",
-              "Arena: sus 5 héroes y el equipo de cada uno, con foto."),
     "equipo": ("jugador", "equipo",
                "Imagen del equipo de gobernador del jugador."),
     "poder": ("jugador", "poder",
@@ -71,7 +69,7 @@ MAPA = {
     "comparar": ("jugador", "comparar",
                  "Compara dos jugadores lado a lado, con ventaja estimada."),
     "simular": ("jugador", "simular",
-                "Simula una pelea entre dos jugadores (estimación)."),
+                "Simulador de batalla con el último escaneo de Whiteout Stats (estimación)."),
     # --- /estado ---
     "estado": ("estado", "info",
                "Info y mapa del estado: jugadores, alianzas, poder y tops."),
@@ -172,6 +170,7 @@ MAPA = {
 # Duplicados que salen del menú (la función sigue en su gemelo mejor).
 DESCARTADOS = {
     "kvk": "duplicado de /estado svs (mismo historial, tarjeta más pobre)",
+    "arena": "duplicado de /jugador perfil > Heroes & Gear (Brandon 30 dic: sin arena separada)",
 }
 
 # Grupo /pimp (temas) -> /tema, subcomandos en español.

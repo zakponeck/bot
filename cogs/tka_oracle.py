@@ -657,7 +657,7 @@ HELP_BODY = {
     "es": (
         "Comandos de **TKA BOT** por grupo: escribe el grupo y elige. "
         "Datos públicos de Whiteout Stats, gratis.\n\n"
-        "• **/jugador** — perfil · tarjeta · arena · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (con mapa) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
         "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
@@ -674,7 +674,7 @@ HELP_BODY = {
     "en": (
         "**TKA BOT** commands by group: type the group and pick. "
         "Public Whiteout Stats data, free.\n\n"
-        "• **/jugador** — perfil · tarjeta · arena · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (with map) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
         "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
@@ -691,7 +691,7 @@ HELP_BODY = {
     "pl": (
         "Komendy **TKA BOT** według grup: wpisz grupę i wybierz. "
         "Publiczne dane Whiteout Stats, za darmo.\n\n"
-        "• **/jugador** — perfil · tarjeta · arena · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (z mapą) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
         "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
@@ -8415,6 +8415,26 @@ class TkaOracle(commands.Cog):
                     value="\n".join(lineas) if lineas else _t(lang, "no_data"),
                     inline=False,
                 )
+            # Último escaneo de cada lado (no tiempo real) + razones.
+            for name, player, data in ((n1, p1, d1), (n2, p2, d2)):
+                embed.add_field(
+                    name=f"🕒 {name} — último escaneo",
+                    value=_source_confidence_text(data, player, lang),
+                    inline=False)
+            diffs = []
+            for factor in set(s1["factors"]) & set(s2["factors"]):
+                dlt = s1["factors"][factor][0] - s2["factors"][factor][0]
+                if abs(dlt) > 0.01:
+                    diffs.append((abs(dlt), _factor_label(factor, lang),
+                                  n1 if dlt > 0 else n2))
+            if diffs:
+                diffs.sort(reverse=True)
+                embed.add_field(
+                    name="📌 Razones principales",
+                    value="\n".join(
+                        f"• {label}: ventaja {who}"
+                        for _d, label, who in diffs[:3]),
+                    inline=False)
             embed.set_footer(text=_t(lang, "footer_simular"))
             if note1:
                 embed.add_field(name=f"{_t(lang, 'f_dup')} {_t(lang, 'dup_p1')}", value=note1, inline=False)

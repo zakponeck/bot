@@ -55,6 +55,11 @@ def test_organizar_agrupa_y_conserva_callbacks():
         assert 0 < len(cmd.description) <= 100
     # Duplicado fuera, su gemelo sigue.
     assert bot.tree.get_command("kvk") is None
+    # Arena separada fuera: vive en /jugador perfil > Heroes & Gear.
+    assert bot.tree.get_command("arena") is None
+    assert bot.tree.get_command("jugador").get_command("arena") is None
+    assert bot.tree.get_command("jugador").get_command("perfil") is not None
+    assert bot.tree.get_command("jugador").get_command("simular") is not None
     assert bot.tree.get_command("estado").get_command("svs") is not None
     # /tema en español.
     tema = bot.tree.get_command("tema")
