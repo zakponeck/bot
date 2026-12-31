@@ -39,12 +39,12 @@ def test_state_menu_botones():
     assert [o.label for o in view.children[0].options] == [
         "Overview", "State vs State", "Boards", "Alliances", "Furnace",
         "Furnace history", "Activity", "Eventos", "Gobierno",
-        "Transfers", "Instalaciones"]
-    assert [b.label for b in view.children[1:]] == ["State info", "State map"]
+        "Transfers", "Instalaciones", "Historial"]
+    assert [b.label for b in view.children[1:]] == ["State info", "State map", "Top 100 web", "Compare web"]
     assert [p[0] for p in STATE_MENU_PAGES] == [
         "overview", "svs", "boards", "alliances", "furnace",
         "furnace_history", "activity", "events", "government",
-        "transfers", "facilities"]
+        "transfers", "facilities", "history"]
 
 
 def test_state_page_card_png():
@@ -72,7 +72,7 @@ def test_alliances_lista_paginada_y_open():
                                          "alliance_full": rows},
                           page="alliances", alliance_page=1)
     labels = [getattr(c, "label", None) for c in view.children]
-    assert labels[1:3] == ["State info", "State map"]
+    assert labels[1:5] == ["State info", "State map", "Top 100 web", "Compare web"]
     assert "2 / 3" in labels
     sel = view.children[-1]
     assert sel.placeholder == "Open an alliance"
@@ -91,10 +91,11 @@ def test_alliance_view_open_player_y_vuelta():
     assert [o.value for o in view.children[0].options] == ["111", "222"]
     assert [b.label for b in view.children[1:]] == [
         "Overview", "Members", "Boards", "Activity", "Joined",
-        "Furnace", "Hive map", "S1359", "Alliances", "Eventos"]
+        "Furnace", "Hive map", "S1359", "Alliances", "Eventos",
+        "Composición", "Auditoría", "Historial", "Whiteout Stats web"]
     assert [p[0] for p in ALLIANCE_MENU_PAGES] == [
         "overview", "members", "boards", "activity", "joined",
-        "furnace", "hive", "events"]
+        "furnace", "hive", "events", "composition", "audit", "history"]
 
 
 def test_state_boards_selector_y_hive_map():

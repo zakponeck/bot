@@ -69,6 +69,71 @@ def _state_rows(data):
     return _rows_from(data, "states", "results", "items", "data")
 
 
+STATE_CRITERIA = (
+    ("power", "Poder"), ("no_troop_power", "Poder sin tropas"),
+    ("active_7d", "Activos 7d"), ("active_14d", "Activos 14d"),
+    ("active_30d", "Activos 30d"), ("active_ratio", "Ratio activo 30d"),
+    ("player_count", "Jugadores"), ("avg_power", "Poder promedio"),
+    ("health", "Salud"), ("power_gain_7d", "Crecimiento 7d"),
+    ("tc_pushers_7d", "Empujando horno 7d"), ("age_days", "Edad"),
+    ("alliance_count", "Alianzas"), ("kills", "Kills"),
+)
+
+
+def _state_metric(row, criterio):
+    if not isinstance(row, dict):
+        return 0
+    if criterio == "no_troop_power":
+        try:
+            return max(0, int(row.get("power") or 0) -
+                       int(row.get("troop_power") or 0))
+        except (TypeError, ValueError):
+            return 0
+    if criterio == "active_ratio":
+        players = row.get("player_count") or 0
+        active = row.get("active_30d") or row.get("active_players") or 0
+        return active / players if players else 0
+    if criterio == "active_30d":
+        return row.get("active_30d") or row.get("active_players") or 0
+    return row.get(criterio) or 0
+
+
+def _sort_states(rows, criterio="power"):
+    return sorted([r for r in rows or [] if isinstance(r, dict)],
+                  key=lambda r: _state_metric(r, criterio), reverse=True)
+
+
+def _filter_states(rows, poder_min_millones=0, activos_min=0, texto=""):
+    q = (texto or "").strip().lower()
+    out = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        if (r.get("power") or 0) < poder_min_millones * 1_000_000:
+            continue
+        if (r.get("active_30d") or r.get("active_players") or 0) < activos_min:
+            continue
+        if q and q not in str(r.get("kid", "")).lower() and \
+                q not in str(r.get("name", "")).lower():
+            continue
+        out.append(r)
+    return out
+
+
+def _state_line(rank, r, criterio="power"):
+    metric = _state_metric(r, criterio)
+    metric_txt = (f"{metric:.1%}" if criterio == "active_ratio"
+                  else _power(metric) if criterio in
+                  ("power", "no_troop_power", "avg_power", "kills",
+                   "power_gain_7d") else _num(metric))
+    return (f"**#{rank} S{r.get('kid', '—')}** — {metric_txt} • "
+            f"Poder {_power(r.get('power'))} • sin tropas "
+            f"{_power(_state_metric(r, 'no_troop_power'))} • "
+            f"activos7/14/30 {_num(r.get('active_7d'))}/"
+            f"{_num(r.get('active_14d'))}/{_num(r.get('active_30d') or r.get('active_players'))} • "
+            f"salud {r.get('health', '—')} • edad {_num(r.get('age_days'))}d")
+
+
 def _rank_rows(data, board=None):
     if isinstance(data, dict) and isinstance(data.get("boards"), dict) and board:
         v = data["boards"].get(board)
@@ -152,7 +217,44 @@ def _extra_db():
     c.execute("CREATE TABLE IF NOT EXISTS tka_watchlist "
               "(fid INTEGER PRIMARY KEY,label TEXT,added_by INTEGER,"
               "added_at REAL,last_json TEXT,last_checked REAL)")
+    c.execute("CREATE TABLE IF NOT EXISTS tka_whiteout_alerts "
+              "(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL DEFAULT 0,"
+              "channel_id INTEGER,estado INTEGER,types TEXT,updated_by INTEGER,"
+              "updated_at REAL)")
+    c.execute("INSERT OR IGNORE INTO tka_whiteout_alerts"
+              "(id,enabled,estado,types) VALUES (1,0,2087,"
+              "'gobierno,transfers,eventos,instalaciones')")
     return c
+
+
+class _AllianceCompareConfirmView(discord.ui.View):
+    """Confirmación de costo para comparar composición de 2 alianzas."""
+
+    def __init__(self, cog, owner_id, estado, tag1, tag2, counts):
+        super().__init__(timeout=300)
+        self.cog, self.owner_id = cog, owner_id
+        self.estado, self.tag1, self.tag2 = estado, tag1, tag2
+        confirm = discord.ui.Button(
+            label=f"Sí, gastar ~{sum(counts)} consultas",
+            style=discord.ButtonStyle.danger, row=0)
+        confirm.callback = self._confirm
+        self.add_item(confirm)
+        cancel = discord.ui.Button(
+            label="Cancelar", style=discord.ButtonStyle.secondary, row=0)
+        cancel.callback = self._cancel
+        self.add_item(cancel)
+
+    async def interaction_check(self, interaction):
+        return interaction.user.id == self.owner_id
+
+    async def _confirm(self, interaction):
+        await self.cog._alianza_comparar_run(
+            interaction, self.estado, self.tag1, self.tag2)
+
+    async def _cancel(self, interaction):
+        await interaction.response.edit_message(
+            embed=_card("Comparación cancelada", "No se gastó cuota."),
+            view=None)
 
 
 class TkaOracleExtra(commands.Cog):
@@ -160,6 +262,7 @@ class TkaOracleExtra(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self._states_cache = {}  # q -> (ts, rows); 12 h, paginado size=96
 
     @property
     def oracle(self):
@@ -205,49 +308,87 @@ class TkaOracleExtra(commands.Cog):
             "Codigos recientes", "\n".join(lines) +
             "\n\nRegistro local de TKA bot; no toca la fuente de codigos."))
 
-    @app_commands.command(name="top-estados", description="Top estados por poder o actividad (API gratis).")
-    @app_commands.choices(criterio=[
-        app_commands.Choice(name="Poder", value="power"),
-        app_commands.Choice(name="Actividad 30d", value="active_30d"),
-        app_commands.Choice(name="Jugadores", value="player_count")])
-    async def top_estados(self, interaction: discord.Interaction,
-                          criterio: str = "power"):
-        await interaction.response.defer(thinking=True)
-        _s, data = await self._get(interaction, "/states",
-                                   {"page": 1, "size": 100})
-        if data is None:
-            return
-        rows = [r for r in _state_rows(data) if isinstance(r, dict)]
-        rows.sort(key=lambda r: r.get(criterio) or 0, reverse=True)
-        lines = []
-        for i, r in enumerate(rows[:15], 1):
-            lines.append(f"**#{i} S{r.get('kid','—')}** — "
-                         f"Poder {_power(r.get('power'))} • "
-                         f"Activos30d {_num(r.get('active_30d') or r.get('active_players'))} • "
-                         f"Jugadores {_num(r.get('player_count'))} • "
-                         f"Edad {_num(r.get('age_days'))}d")
-        await interaction.followup.send(embed=_card(
-            "Top estados", "\n".join(lines) or "Sin datos."))
+    async def _all_states(self, interaction, texto=""):
+        """Todos los estados paginando size=96 (máximo API), caché 12 h."""
+        q = (texto or "").strip()
+        hit = self._states_cache.get(q)
+        if hit and time.time() - hit[0] < 12 * 3600:
+            return hit[1], hit[0], True
+        cog = self.oracle
+        if cog is None:
+            await interaction.followup.send(embed=_card(
+                "No disponible", "El modulo TKA Oracle no esta cargado."))
+            return None, None, False
+        rows, page = [], 1
+        while page <= 50:
+            params = {"page": page, "size": 96, "max_age": 86400}
+            if q:
+                params["q"] = q
+            status, data = await cog._get("/states", params)
+            if status != 200:
+                await interaction.followup.send(
+                    embed=cog._api_error(status, "/states"))
+                return None, None, False
+            batch = [r for r in _state_rows(data) if isinstance(r, dict)]
+            rows.extend(batch)
+            # No se usa total/count: su semántica no está documentada y
+            # podría ser el tamaño de página. Página corta = fin.
+            if len(batch) < 96:
+                break
+            page += 1
+        # Dedupe por kid conservando la primera fila.
+        seen, unique = set(), []
+        for r in rows:
+            kid = r.get("kid")
+            if kid in seen:
+                continue
+            seen.add(kid); unique.append(r)
+        now = time.time()
+        self._states_cache[q] = (now, unique)
+        return unique, now, False
 
-    @app_commands.command(name="buscar-estados", description="Busca estados por rango de poder/actividad (API gratis).")
+    @app_commands.command(name="top-estados", description="Top estados global paginado por poder, actividad, salud o sin tropas.")
+    @app_commands.choices(criterio=[
+        app_commands.Choice(name=label, value=value)
+        for value, label in STATE_CRITERIA])
+    async def top_estados(self, interaction: discord.Interaction,
+                          criterio: str = "power", texto: str = ""):
+        await interaction.response.defer(thinking=True)
+        rows, cached_at, from_cache = await self._all_states(interaction, texto)
+        if rows is None:
+            return
+        rows = _sort_states(rows, criterio)
+        lines = [_state_line(i, r, criterio)
+                 for i, r in enumerate(rows[:15], 1)]
+        age = f"<t:{int(cached_at)}:R>" if cached_at else "ahora"
+        await interaction.followup.send(embed=_card(
+            f"Top estados global ({len(rows)} estados)",
+            "\n".join(lines) or "Sin datos." +
+            f"\n\nPaginado size=96 · caché 12 h ({age}"
+            + (", desde caché" if from_cache else "") +
+            ") · poder sin tropas = cálculo TKA."))
+
+    @app_commands.command(name="buscar-estados", description="Busca estados global por texto, poder, actividad y criterio.")
+    @app_commands.choices(criterio=[
+        app_commands.Choice(name=label, value=value)
+        for value, label in STATE_CRITERIA])
     async def buscar_estados(self, interaction: discord.Interaction,
                              poder_min_millones: int = 0,
-                             activos_min: int = 0):
+                             activos_min: int = 0, texto: str = "",
+                             criterio: str = "power"):
         await interaction.response.defer(thinking=True)
-        _s, data = await self._get(interaction, "/states",
-                                   {"page": 1, "size": 100})
-        if data is None:
+        rows, cached_at, from_cache = await self._all_states(interaction, texto)
+        if rows is None:
             return
-        rows = [r for r in _state_rows(data) if isinstance(r, dict)
-                and (r.get("power") or 0) >= poder_min_millones * 1_000_000
-                and (r.get("active_30d") or r.get("active_players") or 0) >= activos_min]
-        rows.sort(key=lambda r: r.get("power") or 0, reverse=True)
-        lines = [f"**S{r.get('kid','—')}** — {_power(r.get('power'))} • "
-                 f"activos {_num(r.get('active_30d') or r.get('active_players'))} • "
-                 f"salud {r.get('health','—')}" for r in rows[:20]]
+        found = _sort_states(
+            _filter_states(rows, poder_min_millones, activos_min, texto),
+            criterio)
+        lines = [_state_line(i, r, criterio)
+                 for i, r in enumerate(found[:20], 1)]
         await interaction.followup.send(embed=_card(
-            f"Estados encontrados ({len(rows)})",
-            "\n".join(lines) or "Ninguno con esos filtros en la primera pagina."))
+            f"Estados encontrados ({len(found)} de {len(rows)})",
+            "\n".join(lines) or "Ninguno con esos filtros en todos los estados." +
+            "\n\nBúsqueda global paginada size=96 · caché 12 h."))
 
     @app_commands.command(name="top-islas", description="Top isla/prosperidad de un estado (sin imagen de isla).")
     async def top_islas(self, interaction: discord.Interaction, estado: int = 2087):
@@ -481,6 +622,108 @@ class TkaOracleExtra(commands.Cog):
         lines = [f"• `{f}` {label or ''}" for f, label, _lc in rows]
         await interaction.response.send_message(embed=_card(
             "Tracker TKA", "\n".join(lines) or "Sin vigilados."),
+            ephemeral=True)
+
+    @app_commands.command(name="alianza-comparar", description="Compara composición de 2 alianzas; confirma costo por miembro antes.")
+    async def alianza_comparar(self, interaction: discord.Interaction,
+                               estado: int, tag1: str, tag2: str):
+        await interaction.response.defer(thinking=True)
+        cog = self.oracle
+        if cog is None:
+            await interaction.followup.send(embed=_card("No disponible", "TKA Oracle no cargado."))
+            return
+        counts = []
+        for tag in (tag1, tag2):
+            status, data = await cog._get_alliance(estado, tag)
+            if status != 200 or not isinstance(data, dict):
+                await interaction.followup.send(embed=cog._api_error(status, f"[{tag}]"))
+                return
+            from .tka_oracle import _alliance_parts
+            info, roster = _alliance_parts(data)
+            counts.append(int(info.get("count") or len(roster) or 0))
+        total = sum(counts)
+        view = _AllianceCompareConfirmView(
+            self, interaction.user.id, estado, tag1, tag2, counts)
+        await interaction.followup.send(embed=_card(
+            f"Comparar composición [{tag1}] vs [{tag2}] — confirma costo",
+            f"Miembros: {counts[0]} + {counts[1]} = **{total}**. "
+            f"Costo aprox. **{total} consultas diarias** y resto del minuto "
+            "por cada alianza; puede tardar más de 1 minuto entre ambas. "
+            "No se pide nada hasta confirmar."), view=view)
+
+    async def _alianza_comparar_run(self, interaction, estado, tag1, tag2):
+        await interaction.response.defer()
+        from .tka_oracle import (_POWER_STATS, _alliance_stats_summary,
+                                 _alliance_weakness_lines)
+        summaries = []
+        for index, tag in enumerate((tag1, tag2)):
+            if index:
+                # Cada stats consume el resto del minuto; espera honesta.
+                await asyncio.sleep(61)
+            status, data = await self.oracle._get(
+                f"/alliances/{estado}/{tag}/stats", {"wait": 30},
+                no_cache=True)
+            if status != 200 or not isinstance(data, dict):
+                await interaction.edit_original_response(embed=_card(
+                    "Comparación incompleta",
+                    f"No pude leer composición de [{tag}] ahora "
+                    f"(status {status}). No invento el resultado."),
+                    view=None)
+                return
+            summaries.append(_alliance_stats_summary(data))
+        lines = []
+        for key, label in _POWER_STATS:
+            v1 = summaries[0]["totals"].get(key)
+            v2 = summaries[1]["totals"].get(key)
+            if v1 is None and v2 is None:
+                continue
+            winner = tag1 if (v1 or 0) > (v2 or 0) else tag2 if (v2 or 0) > (v1 or 0) else "empate"
+            lines.append(f"{label}: **{_power(v1)}** vs **{_power(v2)}** · {winner}")
+        lines.append(f"Debilidades [{tag1}]: " + " · ".join(
+            _alliance_weakness_lines(summaries[0])))
+        lines.append(f"Debilidades [{tag2}]: " + " · ".join(
+            _alliance_weakness_lines(summaries[1])))
+        await interaction.edit_original_response(embed=_card(
+            f"Composición [{tag1}] vs [{tag2}] — Estado {estado}",
+            "\n".join(lines) or "Sin stats de miembros todavía."), view=None)
+
+    @app_commands.command(name="alertas-whiteout", description="Alertas Whiteout opt-in: ver/configurar sin activar.")
+    @app_commands.choices(accion=[
+        app_commands.Choice(name="Ver", value="view"),
+        app_commands.Choice(name="Configurar (sin activar)", value="config"),
+        app_commands.Choice(name="Desactivar", value="off")])
+    @app_commands.default_permissions(administrator=True)
+    async def alertas_whiteout(self, interaction: discord.Interaction,
+                               accion: str = "view", estado: int = 2087,
+                               canal: discord.TextChannel | None = None,
+                               tipos: str = "gobierno,transfers,eventos,instalaciones"):
+        def work():
+            with closing(_extra_db()) as c:
+                if accion == "config":
+                    c.execute(
+                        "UPDATE tka_whiteout_alerts SET enabled=0,channel_id=?,"
+                        "estado=?,types=?,updated_by=?,updated_at=? WHERE id=1",
+                        (canal.id if canal else None, estado, tipos[:200],
+                         interaction.user.id, time.time()))
+                elif accion == "off":
+                    c.execute(
+                        "UPDATE tka_whiteout_alerts SET enabled=0,updated_by=?,"
+                        "updated_at=? WHERE id=1",
+                        (interaction.user.id, time.time()))
+                c.commit()
+                return c.execute(
+                    "SELECT enabled,channel_id,estado,types FROM "
+                    "tka_whiteout_alerts WHERE id=1").fetchone()
+        enabled, channel_id, saved_estado, saved_types = await asyncio.to_thread(work)
+        await interaction.response.send_message(embed=_card(
+            "Alertas Whiteout — opt-in, NO activadas",
+            f"Estado guardado: **S{saved_estado}**\n"
+            f"Canal guardado: {f'<#{channel_id}>' if channel_id else 'ninguno'}\n"
+            f"Tipos: {saved_types}\n"
+            f"Activadas: **{'sí' if enabled else 'no'}**\n\n"
+            "No hay loop corriendo ni avisos automáticos. Para activarlas "
+            "Brandon debe aprobar canal privado y cuota calculada "
+            "(gobierno/transfers/eventos/instalaciones)."),
             ephemeral=True)
 
     @app_commands.command(name="feedback", description="Manda una idea o fallo para TKA bot (queda local).")

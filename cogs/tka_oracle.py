@@ -657,15 +657,15 @@ HELP_BODY = {
     "es": (
         "Comandos de **TKA BOT** por grupo: escribe el grupo y elige. "
         "Datos públicos de Whiteout Stats, gratis.\n\n"
-        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
-        "• **/estado** — info (Overview/State vs State/Boards/Alliances/Furnace/Activity/Map) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
-        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map) · colmena · registrar · salir · ajustes\n"
+        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Eventos/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/estado** — info (Overview/SvS/Boards/Alliances/Furnace/Activity/Eventos/Gobierno/Transfers/Instalaciones/Historial/Map) · buscar · ranking · comparar · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
+        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map/Eventos/Composición/Auditoría/Historial) · comparar · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
         "• **/codigos** — códigos de regalo recientes\n"
         "• **/oso** — agregar · ver · historial\n"
         "• **/ministro** — apartar · cancelar · lista · archivos\n"
         "• **/bot** — ayuda · idioma · idea · canal · cuota\n"
-        "• **/admin** — menu · salud · actualizar · restaurar · vigilancia · respaldo (solo admins)\n"
+        "• **/admin** — menu · salud · actualizar · restaurar · vigilancia · respaldo · alertas-whiteout (opt-in, no activadas)\n"
         "• **/tema** — tema visual del bot\n\n"
         "Ejemplo: `/jugador perfil` con nombre o ID. Los datos pueden "
         "llevar hasta 1 hora de retraso. La llave es la misma de "
@@ -674,9 +674,9 @@ HELP_BODY = {
     "en": (
         "**TKA BOT** commands by group: type the group and pick. "
         "Public Whiteout Stats data, free.\n\n"
-        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Eventos/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (with map) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
-        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map) · colmena · registrar · salir · ajustes\n"
+        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map/Eventos/Composición/Auditoría/Historial) · comparar · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
         "• **/codigos** — recent gift codes\n"
         "• **/oso** — agregar · ver · historial\n"
@@ -691,9 +691,9 @@ HELP_BODY = {
     "pl": (
         "Komendy **TKA BOT** według grup: wpisz grupę i wybierz. "
         "Publiczne dane Whiteout Stats, za darmo.\n\n"
-        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Eventos/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (z mapą) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
-        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map) · colmena · registrar · salir · ajustes\n"
+        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map/Eventos/Composición/Auditoría/Historial) · comparar · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
         "• **/codigos** — ostatnie kody prezentowe\n"
         "• **/oso** — agregar · ver · historial\n"
@@ -2195,7 +2195,7 @@ def _alliance_parts(data):
     if not isinstance(info, dict) or not info:
         info = data if data.get("abbr") or data.get("power") is not None else {}
     roster = (data.get("members") or data.get("roster")
-              or data.get("members_base") or [])
+              or data.get("members_base") or data.get("members_full") or [])
     return info, [m for m in roster if isinstance(m, dict)] if isinstance(roster, list) else []
 
 
@@ -4089,6 +4089,7 @@ STATE_MENU_PAGES = (
     ("government", "Gobierno", "Presidente, ministros y castigos reales"),
     ("transfers", "Transfers", "Entraron/salieron reales, meses y grupo"),
     ("facilities", "Instalaciones", "Filtros: vulnerables, nivel, dueño y timers"),
+    ("history", "Historial", "Snapshots propios de estado de TKA"),
 )
 
 def render_state_page_card(kid, title, sections, note="Whiteout Stats gratis"):
@@ -4228,6 +4229,8 @@ ALLIANCE_MENU_PAGES = (
     ("boards", "Boards"), ("activity", "Activity"),
     ("joined", "Joined"), ("furnace", "Furnace"),
     ("hive", "Hive map"), ("events", "Eventos"),
+    ("composition", "Composición"), ("audit", "Auditoría"),
+    ("history", "Historial"),
 )
 HIVE_PAGE_SIZE = 10
 HIVE_FETCH_LIMIT = 25
@@ -4291,6 +4294,245 @@ def _facility_filter(rows, mode="vulnerables"):
     if mode=="dueno": return sorted(rows,key=lambda r:str(((r.get("owner") or {}).get("abbr") if isinstance(r.get("owner"),dict) else "") or "ZZZ"))
     if mode=="timers": return sorted(rows,key=lambda r:_int0(r.get("vulnerable_until") or r.get("protected_until") or r.get("ends_at") or r.get("timer")) or 10**18)
     return rows
+
+# --- Segunda tanda gratis Whiteout Stats (31 dic 2026) -------------------
+WHITEOUT_WEB = "https://whiteoutstats.com/"
+WHITEOUT_COMPARE_WEB = "https://whiteoutstats.com/compare/players"
+
+def _merged_notice(data, requested=None):
+    """Aviso de estado fusionado desde merged_from, sin inventar destino."""
+    if not isinstance(data, dict):
+        return ""
+    merged = data.get("merged_from")
+    if merged is None and isinstance(data.get("state"), dict):
+        merged = data["state"].get("merged_from")
+    if merged is None:
+        return ""
+    dest = data.get("kid")
+    if dest is None and isinstance(data.get("state"), dict):
+        dest = data["state"].get("kid")
+    if dest is None:
+        dest = requested
+    return (f"⚠️ S{merged} está fusionado en S{dest}; muestro S{dest}, "
+            "no un estado separado.")
+
+def _burn_text(player, now=None):
+    dt = _parse_ts((player or {}).get("burn_endtime"))
+    if dt is None:
+        return ""
+    now = now or datetime.now(timezone.utc)
+    if dt <= now:
+        return ""
+    return f"🔥 Ciudad quemándose hasta <t:{int(dt.timestamp())}:F> (<t:{int(dt.timestamp())}:R>)"
+
+def _state_office_text(player, appointments=None):
+    """Cargo estatal exacto si appointments lo confirma; si no, número."""
+    if not isinstance(player, dict):
+        return ""
+    office = player.get("office")
+    fid = player.get("chief_id") or player.get("fid")
+    uid = player.get("uid")
+    for _kind, seat in _appointment_rows(appointments or {}):
+        holder = seat.get("player") if isinstance(seat.get("player"), dict) else {}
+        if holder and ((fid and str(holder.get("chief_id")) == str(fid)) or
+                       (uid and str(holder.get("uid")) == str(uid)) or
+                       (office is not None and str(seat.get("office_id")) == str(office))):
+            return str(seat.get("title") or "")
+    if office in (None, "", 0, "0"):
+        return ""
+    return f"Cargo estatal #{office} (título exacto al abrir Gobierno)"
+
+def _player_fine_lines(player, appointments=None):
+    lines = []
+    if isinstance(player, dict) and player.get("language"):
+        lines.append(f"🌐 Idioma del jugador: {player['language']}")
+    burn = _burn_text(player)
+    if burn:
+        lines.append(burn)
+    office = _state_office_text(player, appointments)
+    if office:
+        lines.append(f"👑 {office}")
+    return lines
+
+def _exclusive_ratio_lines(player):
+    lines = []
+    heroes = player.get("heroes") if isinstance(player, dict) else None
+    if isinstance(heroes, dict):
+        heroes = heroes.get("heroes") or heroes.get("arena") or []
+    for hero in heroes or []:
+        if not isinstance(hero, dict):
+            continue
+        gear = hero.get("exclusive_gear") or hero.get("exclusive_weapon")
+        if not isinstance(gear, dict):
+            continue
+        ratios = []
+        for key, label in (("atk_ratio", "ATK"), ("hp_ratio", "HP"),
+                           ("def_ratio", "DEF"), ("power_ratio", "Poder")):
+            if gear.get(key) is not None:
+                ratios.append(f"{label} {gear[key]}")
+        if ratios:
+            lines.append(f"{hero.get('name') or 'Héroe'} · "
+                         f"{gear.get('name') or 'arma exclusiva'}: " +
+                         " · ".join(ratios))
+    return lines
+
+def _stat_value(item):
+    if isinstance(item, dict):
+        return item.get("value")
+    return item if isinstance(item, (int, float)) else None
+
+def _alliance_stats_members(data):
+    if not isinstance(data, dict):
+        return []
+    rows = data.get("members") or data.get("players") or []
+    return [r for r in rows if isinstance(r, dict)]
+
+def _alliance_stats_summary(data):
+    """Resumen composición alianza desde /alliances/.../stats."""
+    members = _alliance_stats_members(data)
+    totals, counts, top = {}, {}, {}
+    for member in members:
+        stats = member.get("stats") if isinstance(member.get("stats"), dict) else member
+        name = member.get("nick_name") or member.get("name") or "?"
+        for key, _label in _POWER_STATS:
+            value = _stat_value(stats.get(key)) if isinstance(stats, dict) else None
+            if value is None:
+                continue
+            value = _int0(value)
+            totals[key] = totals.get(key, 0) + value
+            counts[key] = counts.get(key, 0) + 1
+            if key not in top or value > top[key][1]:
+                top[key] = (name, value)
+    return {"members": members, "totals": totals, "counts": counts, "top": top}
+
+def _alliance_weakness_lines(summary):
+    totals = summary.get("totals") or {}
+    base = totals.get("troop_power") or 0
+    lines = []
+    if base:
+        for key, label in (("hero_total_power", "héroes total"),
+                           ("chief_gear_power", "chief gear"),
+                           ("chief_charm_power", "charms"),
+                           ("research_power", "investigación")):
+            value = totals.get(key)
+            if value is not None and value < base * 0.25:
+                lines.append(f"{label} bajo frente a tropas ({_power(value)} vs {_power(base)})")
+    return lines or ["Sin debilidad obvia con la regla simple TKA (<25% de tropas)."]
+
+def _members_full_summary(data):
+    members = []
+    if isinstance(data, dict):
+        members = data.get("members_full") or data.get("members") or []
+    members = [m for m in members if isinstance(m, dict)]
+    furnaces, troops, ranks, shields = {}, {}, {}, {"on": 0, "off": 0, "unknown": 0}
+    no_gear = no_troops = located = 0
+    for member in members:
+        player = member.get("player") if isinstance(member.get("player"), dict) else member
+        furnace = _furnace(_member_field(member, "furnace_level", "furnace"))
+        furnaces[furnace] = furnaces.get(furnace, 0) + 1
+        rank = _member_field(member, "alliance_rank", "rank", "role")
+        if rank is not None:
+            label = f"R{rank}" if str(rank).isdigit() else str(rank)
+            ranks[label] = ranks.get(label, 0) + 1
+        shields[_shield_state(player)[0]] += 1
+        if _member_field(member, "x") is not None and _member_field(member, "y") is not None:
+            located += 1
+        hero_rows = player.get("heroes") if isinstance(player, dict) else None
+        if isinstance(hero_rows, dict):
+            hero_rows = hero_rows.get("heroes") or hero_rows.get("arena") or []
+        if not hero_rows:
+            no_gear += 1
+        troop_rows = player.get("troops") if isinstance(player, dict) else None
+        if isinstance(troop_rows, dict):
+            troop_rows = troop_rows.get("troops") or []
+        if not troop_rows:
+            no_troops += 1
+        for troop in troop_rows or []:
+            if isinstance(troop, dict) and troop.get("tier") is not None:
+                label = f"{troop.get('type') or 'tropa'} T{troop['tier']}"
+                troops[label] = troops.get(label, 0) + 1
+    return {"members": members, "furnaces": furnaces, "troops": troops,
+            "ranks": ranks, "shields": shields, "located": located,
+            "no_gear": no_gear, "no_troops": no_troops}
+
+def _whiteout_history_record(kind, key, payload, min_gap=6 * 3600):
+    """Snapshot propio TKA; la API no guarda historial de composición."""
+    try:
+        with closing(_secrets_db()) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS tka_whiteout_history "
+                "(kind TEXT, key TEXT, ts REAL, json TEXT, "
+                "PRIMARY KEY(kind, key, ts))")
+            last = conn.execute(
+                "SELECT MAX(ts) FROM tka_whiteout_history WHERE kind=? AND key=?",
+                (str(kind), str(key))).fetchone()[0]
+            if last and time.time() - float(last) < min_gap:
+                row = conn.execute(
+                    "SELECT json FROM tka_whiteout_history "
+                    "WHERE kind=? AND key=? AND ts=?",
+                    (str(kind), str(key), float(last))).fetchone()
+                try:
+                    merged = json.loads(row[0] or "{}") if row else {}
+                except (TypeError, ValueError):
+                    merged = {}
+                if isinstance(merged, dict):
+                    merged.update(payload or {})
+                    conn.execute(
+                        "UPDATE tka_whiteout_history SET json=? "
+                        "WHERE kind=? AND key=? AND ts=?",
+                        (json.dumps(merged, ensure_ascii=False, default=str),
+                         str(kind), str(key), float(last)))
+                conn.commit(); return False
+            conn.execute(
+                "INSERT OR REPLACE INTO tka_whiteout_history VALUES (?,?,?,?)",
+                (str(kind), str(key), time.time(),
+                 json.dumps(payload or {}, ensure_ascii=False, default=str)))
+            conn.commit(); return True
+    except (sqlite3.Error, TypeError, ValueError):
+        return False
+
+def _whiteout_history_rows(kind, key, limit=12):
+    try:
+        with closing(_secrets_db()) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS tka_whiteout_history "
+                "(kind TEXT, key TEXT, ts REAL, json TEXT, "
+                "PRIMARY KEY(kind, key, ts))")
+            rows = conn.execute(
+                "SELECT ts,json FROM tka_whiteout_history "
+                "WHERE kind=? AND key=? ORDER BY ts DESC LIMIT ?",
+                (str(kind), str(key), int(limit))).fetchall()
+            conn.commit()
+        out = []
+        for ts, raw in reversed(rows):
+            try:
+                payload = json.loads(raw or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            out.append((float(ts), payload if isinstance(payload, dict) else {}))
+        return out
+    except sqlite3.Error:
+        return []
+
+def _state_history_payload(state):
+    state = state if isinstance(state, dict) else {}
+    return {k: state.get(k) for k in (
+        "kid", "power", "kills", "player_count", "alliance_count",
+        "active_7d", "active_14d", "active_30d", "health",
+        "power_gain_7d", "tc_pushers_7d") if state.get(k) is not None} | {
+        "no_troop_power": _state_no_troop_power(state)}
+
+def _alliance_history_payload(info, roster=None, summary=None):
+    info = info if isinstance(info, dict) else {}
+    payload = {k: info.get(k) for k in (
+        "aid", "abbr", "name", "kid", "power", "kills", "count",
+        "power_rank") if info.get(k) is not None}
+    if roster is not None:
+        payload["roster_scanned"] = len(roster or [])
+    if summary:
+        payload["composition"] = summary.get("totals") or {}
+        payload["composition_members"] = len(summary.get("members") or [])
+    return payload
 
 
 def _hive_summary(rows):
@@ -5581,6 +5823,14 @@ def _jugador_embed(p, data, fid, lang="es", note=None, stats_data=None,
     office = _player_office(p)
     if office:
         _field(embed, _t(lang, "f_office"), office)
+    fine = _player_fine_lines(p)
+    if fine:
+        embed.add_field(name="🧩 Datos finos", value="\n".join(fine)[:1024],
+                        inline=False)
+    ratios = _exclusive_ratio_lines(p)
+    if ratios:
+        embed.add_field(name="🗡️ Ratios arma exclusiva",
+                        value="\n".join(ratios[:5])[:1024], inline=False)
     _field(embed, _t(lang, "f_coords"), _coords(p, lang))
     if p.get("shield_endtime"):
         _field(embed, _t(lang, "f_shield"), _shield_text(p, lang))
@@ -6819,6 +7069,12 @@ class _PlayerMenuView(discord.ui.View):
             label="🔄 Refrescar", style=discord.ButtonStyle.primary, row=2)
         btn.callback = self._on_refresh
         self.add_item(btn)
+        self.add_item(discord.ui.Button(
+            label="Whiteout Stats web", style=discord.ButtonStyle.link,
+            url=WHITEOUT_WEB, row=2))
+        self.add_item(discord.ui.Button(
+            label="Compare web", style=discord.ButtonStyle.link,
+            url=WHITEOUT_COMPARE_WEB, row=2))
         if ctx.get("back_alliance"):
             back = discord.ui.Button(
                 label="← Alianza", style=discord.ButtonStyle.secondary,
@@ -6876,6 +7132,12 @@ class _StateMenuView(discord.ui.View):
                        else discord.ButtonStyle.secondary), row=1)
             b.callback = self._make(value)
             self.add_item(b)
+        self.add_item(discord.ui.Button(
+            label="Top 100 web", style=discord.ButtonStyle.link,
+            url=WHITEOUT_WEB, row=1))
+        self.add_item(discord.ui.Button(
+            label="Compare web", style=discord.ButtonStyle.link,
+            url=WHITEOUT_COMPARE_WEB, row=1))
         if page == "boards":
             keys = [k for k in _BOARD_LABELS if k in _PLAYER_BOARDS]
             sel = discord.ui.Select(
@@ -7033,7 +7295,28 @@ class _AllianceMenuView(discord.ui.View):
                 row=2)
             b.callback = self._make(action)
             self.add_item(b)
-        ev=discord.ui.Button(label="Eventos",style=(discord.ButtonStyle.primary if page=="events" else discord.ButtonStyle.secondary),row=4 if page in ("members","hive") else 3);ev.callback=self._make("events");self.add_item(ev)
+        extra_row = 4 if page in ("members", "hive") else 3
+        for label, action in (("Eventos", "events"),
+                              ("Composición", "composition"),
+                              ("Auditoría", "audit"),
+                              ("Historial", "history")):
+            b = discord.ui.Button(
+                label=label,
+                style=(discord.ButtonStyle.primary if action == page
+                       else discord.ButtonStyle.secondary), row=extra_row)
+            b.callback = self._make(action); self.add_item(b)
+        if page != "hive":
+            self.add_item(discord.ui.Button(
+                label="Whiteout Stats web", style=discord.ButtonStyle.link,
+                url=WHITEOUT_WEB, row=extra_row))
+        if page in ("composition", "audit") and not actx.get(page + "_confirmed"):
+            n = int((actx.get("info") or {}).get("count") or len(roster) or 0)
+            confirm = discord.ui.Button(
+                label=f"Confirmar gasto ~{n}", style=discord.ButtonStyle.danger,
+                row=4 if page not in ("members", "hive") else extra_row)
+            # En members/hive estas páginas no ocurren; row 4 libre aquí.
+            confirm.callback = self._make(page + "_confirm")
+            self.add_item(confirm)
         if page in ("members", "hive"):
             total_rows = (len(actx.get("hive_rows") or [])
                           if page == "hive" else len(roster))
@@ -7675,6 +7958,12 @@ class TkaOracle(commands.Cog):
                     status, _t(lang, "what_state", kid=kid), lang))
                 return
             s = data.get("state") if isinstance(data.get("state"), dict) else data
+            merged_notice = _merged_notice(data, kid)
+            if merged_notice:
+                kid = int(s.get("kid") or data.get("kid") or kid)
+            await asyncio.to_thread(
+                _whiteout_history_record, "state", kid,
+                _state_history_payload(s))
             embed = _card(f"{_t(lang, 'state_label')} {kid}", lang=lang)
             _field(embed, _t(lang, "f_players"), _num(s.get("player_count")))
             _field(embed, _t(lang, "f_alliances"), _num(s.get("alliance_count")))
@@ -7732,6 +8021,7 @@ class TkaOracle(commands.Cog):
             # Cualquier estado: /states/{kid} es gratis. Si el PNG
             # falla, sale el embed de siempre (respaldo).
             ctx = {"kid": kid, "state": s, "lang": lang,
+                   "merged_notice": merged_notice,
                    "alliance_rows": rows_by_key.get("alliance_power"),
                    "player_rows": rows_by_key.get("personal_power"),
                    "king": king, "facilities": facilities,
@@ -7742,7 +8032,8 @@ class TkaOracle(commands.Cog):
             if png:
                 await self._send_file(
                     interaction, png, f"estado-{kid}.png",
-                    f"State **{kid}** • Whiteout Stats gratis",
+                    (f"State **{kid}** • Whiteout Stats gratis"
+                     + (f"\n{merged_notice}" if merged_notice else "")),
                     view=_StateMenuView(self, ctx, "overview"))
             else:
                 await self._send(interaction, embed)
@@ -7761,6 +8052,8 @@ class TkaOracle(commands.Cog):
         ctx = view.ctx
         kid = ctx["kid"]
         content = f"State **{kid}** • Whiteout Stats gratis"
+        if ctx.get("merged_notice"):
+            content += f"\n{ctx['merged_notice']}"
         async def board(key, limit=10):
             cache = ctx.setdefault("boards_cache", {})
             ckey = (key, limit)
@@ -7881,6 +8174,12 @@ class TkaOracle(commands.Cog):
                     meta=ctx.get("event_data") or {};ctx["event_boards"]=meta.get("available_boards") or [b.get("key") for b in meta.get("boards") or [] if isinstance(b,dict)]
                     rows,boardmeta=_event_board_rows(meta,ctx.get("event_board","overall"))
                 snap=meta.get("snapshot") or {}
+                if meta:
+                    await asyncio.to_thread(
+                        _whiteout_history_record, "state-event", kid,
+                        {"event": meta.get("title") or _event_label(meta),
+                         "slug": meta.get("slug"), "date_key": meta.get("date_key"),
+                         "top": len(rows), "snapshot": snap})
                 lines=[f"**State {kid} — Eventos gratis**"]
                 if meta: lines.append(f"**{meta.get('title') or _event_label(meta)}** · tablero {ctx.get('event_board','overall')}")
                 for r in rows[:15]: lines.append(f"`#{r.get('rank','—')}` **{_event_player_line(r)}** · {_num(r.get('score'))}")
@@ -7901,6 +8200,8 @@ class TkaOracle(commands.Cog):
                     who=(f"[{pl.get('alliance_abbr')}] {pl.get('nick_name')} · {_power(pl.get('power'))} · {_furnace(pl.get('furnace_level'))}" if pl else "vacío")
                     lines.append(f"**{seat.get('title') or label}:** {who}")
                 lines.append(f"Actualizado: {data.get('updated_at','—')} · fresh={data.get('fresh','—')} · copia máx. 30 min si no leyó en vivo.")
+                merged = _merged_notice(data, kid)
+                if merged: lines.append(merged)
                 content="\n".join(lines)[:1950]
                 def seat_rows(kind): return [(i+1,str(seat.get('title') or kind),str((seat.get('player') or {}).get('nick_name') or 'vacío')) for i,(lab,seat) in enumerate(seats) if lab==kind][:5]
                 sections=[("Presidente",seat_rows("Presidente")),("Ministros",seat_rows("Ministro")),("Castigos",seat_rows("Castigo")),("Frescura",[f"updated_at: {data.get('updated_at','—')}",f"fresh: {data.get('fresh','—')}","No reemplaza apartar ministros"])]
@@ -7927,6 +8228,11 @@ class TkaOracle(commands.Cog):
                     rows=sorted(rows,key=lambda r:_int0(r.get("power")),reverse=True)
                 else: rows=_transfer_rows(data,direction)
                 totals=data.get("totals") or {}
+                if data:
+                    await asyncio.to_thread(
+                        _whiteout_history_record, "state-transfer", kid,
+                        {"month": month, "totals": totals,
+                         "group": (data.get("group") or {}).get("group")})
                 lines=[f"**State {kid} — Transfers {month} · {direction}**",f"Entraron {totals.get('in','—')} ({_power(totals.get('power_in'))}) · Salieron {totals.get('out','—')} ({_power(totals.get('power_out'))}) · Neto {totals.get('net','—')}"]
                 for r in rows[:15]: lines.append(f"**{r.get('nick_name') or '?'}** · {_power(r.get('power'))} · {_furnace(r.get('furnace_level'))} · S{r.get('from_state','—')}→S{r.get('to_state','—')}")
                 if not rows: lines.append("Sin movimientos registrados en esta vista.")
@@ -7936,6 +8242,7 @@ class TkaOracle(commands.Cog):
                 title="Transfers"
             elif page == "facilities":
                 mode=ctx.get("facility_filter","vulnerables");rows=_facility_filter(ctx.get("facilities"),mode)
+                if ctx.get("merged_notice"): content += f"\n{ctx['merged_notice']}"
                 lines=[f"**State {kid} — Instalaciones · {mode} ({len(rows)})**"]
                 for f in rows[:15]:
                     owner=f.get("owner") or {};abbr=owner.get("abbr") if isinstance(owner,dict) else None
@@ -7943,6 +8250,37 @@ class TkaOracle(commands.Cog):
                 content="\n".join(lines)[:1950]
                 sections=[("Instalaciones",[(i+1,str(f.get('name') or f.get('type') or 'Instalación'),f"Nv.{f.get('level','—')}") for i,f in enumerate(rows[:5])]),("Filtros",["Vulnerables","Nivel","Dueño","Timers","Datos facilities gratis"])]
                 title="Instalaciones"
+            elif page == "history":
+                await asyncio.to_thread(
+                    _whiteout_history_record, "state", kid,
+                    _state_history_payload(ctx.get("state") or {}))
+                rows = await asyncio.to_thread(
+                    _whiteout_history_rows, "state", kid)
+                lines = [f"**State {kid} — Historial propio TKA**"]
+                for ts, payload in rows[-12:]:
+                    lines.append(
+                        f"<t:{int(ts)}:d> · Poder {_power(payload.get('power'))} · "
+                        f"sin tropas {_power(payload.get('no_troop_power'))} · "
+                        f"activos30 {_num(payload.get('active_30d'))} · "
+                        f"salud {_num(payload.get('health'))}")
+                event_rows = await asyncio.to_thread(
+                    _whiteout_history_rows, "state-event", kid, 3)
+                transfer_rows = await asyncio.to_thread(
+                    _whiteout_history_rows, "state-transfer", kid, 3)
+                if event_rows:
+                    lines.append(f"Eventos guardados: {len(event_rows)} · último {event_rows[-1][1].get('event', '—')}")
+                if transfer_rows:
+                    last_totals = transfer_rows[-1][1].get("totals") or {}
+                    lines.append(f"Transfers guardados: {len(transfer_rows)} · último neto {last_totals.get('net', '—')}")
+                if len(rows) < 2:
+                    lines.append("Primera foto propia: el pasado anterior no se inventa; se irá llenando cada 6 h al consultar.")
+                content = "\n".join(lines)[:1950]
+                sections = [("Historial estado", [
+                    f"{datetime.fromtimestamp(ts, timezone.utc):%Y-%m-%d} · {_power(payload.get('power'))}"
+                    for ts, payload in rows[-5:]] or ["Sin snapshots"]),
+                    ("Nota", ["Snapshots propios TKA", "Máx. 1 cada 6 h",
+                              "API no guarda este historial"])]
+                title = "Historial"
             else:  # activity
                 s = ctx.get("state") or {}
                 sections = [
@@ -8115,6 +8453,10 @@ class TkaOracle(commands.Cog):
         name = info.get("name", "")
         content = (f"**[{tag}] {name}** • State {kid} "
                    "• Whiteout Stats gratis")
+        if page == "overview":
+            await asyncio.to_thread(
+                _whiteout_history_record, "alliance", f"{kid}:{tag}",
+                _alliance_history_payload(info, roster))
         png = None
         filename = f"alianza-{page}-{tag}-{kid}.png"
 
@@ -8201,6 +8543,100 @@ class TkaOracle(commands.Cog):
                 content="\n".join(lines)[:1950]
                 sections=[("Eventos alianza",[(r.get('rank'),_event_player_line(r),_num(r.get('score'))) for r in rows[:5]]),("Eventos",[_event_label(r) for r in events[:5]] or ["Sin eventos"]),("Nota",["Miembros actuales en tablero","Snapshot, no siempre final","Top 100"])]
                 title=f"[{tag}] {name} Eventos"
+            elif page in ("composition", "audit", "history"):
+                n = int(info.get("count") or len(roster) or 0)
+                if page == "history":
+                    await asyncio.to_thread(
+                        _whiteout_history_record, "alliance", f"{kid}:{tag}",
+                        _alliance_history_payload(info, roster))
+                    rows = await asyncio.to_thread(
+                        _whiteout_history_rows, "alliance", f"{kid}:{tag}")
+                    lines = [f"**[{tag}] {name} — Historial propio TKA**"]
+                    for ts, payload in rows[-12:]:
+                        comp = payload.get("composition") or {}
+                        lines.append(
+                            f"<t:{int(ts)}:d> · Poder {_power(payload.get('power'))} · "
+                            f"miembros {_num(payload.get('count'))} · "
+                            f"tropas comp. {_power(comp.get('troop_power'))}")
+                    if len(rows) < 2:
+                        lines.append("Primera foto propia: no se inventa pasado; se llena al consultar, máx. 1 cada 6 h.")
+                    content = "\n".join(lines)[:1950]
+                    sections = [("Historial alianza", [
+                        f"{datetime.fromtimestamp(ts, timezone.utc):%Y-%m-%d} · {_power(payload.get('power'))}"
+                        for ts, payload in rows[-5:]] or ["Sin snapshots"]),
+                        ("Nota", ["Snapshots propios TKA",
+                                  "Composición solo si se pidió",
+                                  "API no guarda historial"])]
+                    title = f"[{tag}] {name} Historial"
+                elif not actx.get(page + "_confirmed"):
+                    label = "Composición" if page == "composition" else "Auditoría members_full"
+                    lines = [f"**[{tag}] {name} — {label}**",
+                             f"Miembros: **{n}**. Costo: **~{n} consultas diarias** "
+                             "(1 por miembro) y el resto del minuto de cuota.",
+                             "No se pide nada hasta que pulses **Confirmar gasto**.",
+                             "Cuota gratis: 60/min y 5,000/día."]
+                    content = "\n".join(lines)[:1950]
+                    sections = [(label, lines[1:]),
+                                ("Confirmación", ["Manual, nunca automático",
+                                                  "Solo quien abrió puede confirmar",
+                                                  "Sin pago Frosty"])]
+                    title = f"[{tag}] {name} {label}"
+                elif page == "composition":
+                    if "composition_data" not in actx:
+                        st, data = await self._get(
+                            f"/alliances/{kid}/{tag}/stats",
+                            {"wait": 30}, no_cache=True)
+                        actx["composition_data"] = data if st == 200 and isinstance(data, dict) else {}
+                        actx["composition_status"] = st
+                    summary = _alliance_stats_summary(actx.get("composition_data") or {})
+                    await asyncio.to_thread(
+                        _whiteout_history_record, "alliance", f"{kid}:{tag}",
+                        _alliance_history_payload(info, roster, summary))
+                    totals, counts, top = summary["totals"], summary["counts"], summary["top"]
+                    lines = [f"**[{tag}] {name} — Composición completa** · {len(summary['members'])} miembros con stats"]
+                    for key, label in _POWER_STATS:
+                        if key in totals:
+                            avg = totals[key] // max(1, counts.get(key, 1))
+                            who, value = top.get(key, ("?", 0))
+                            lines.append(f"{label}: **{_power(totals[key])}** · prom. {_power(avg)} · top {who} {_power(value)}")
+                    if not totals:
+                        lines.append("La API no devolvió stats de miembros todavía; reintenta en unos minutos. No se inventa composición.")
+                    lines.append("Puntos débiles: " + " · ".join(_alliance_weakness_lines(summary)))
+                    content = "\n".join(lines)[:1950]
+                    sections = [("Composición", [
+                        f"{label}: {_power(totals[key])}" for key, label in _POWER_STATS
+                        if key in totals][:5] or ["Sin stats"]),
+                        ("Top contribuyentes", [
+                            f"{label}: {top[key][0]} {_power(top[key][1])}"
+                            for key, label in _POWER_STATS if key in top][:5]),
+                        ("Debilidades", _alliance_weakness_lines(summary)[:5])]
+                    title = f"[{tag}] {name} Composición"
+                else:  # audit members_full
+                    if "audit_data" not in actx:
+                        st, data = await self._get(
+                            f"/alliances/{kid}/{tag}",
+                            {"include": "info,members_full", "wait": 30},
+                            no_cache=True)
+                        actx["audit_data"] = data if st == 200 and isinstance(data, dict) else {}
+                        actx["audit_status"] = st
+                    summary = _members_full_summary(actx.get("audit_data") or {})
+                    lines = [f"**[{tag}] {name} — Auditoría members_full** · {len(summary['members'])} miembros"]
+                    lines.append("Hornos: " + (" · ".join(
+                        f"{k}: {v}" for k, v in sorted(summary["furnaces"].items(), key=lambda kv: -kv[1])[:8]) or "—"))
+                    lines.append("Tropas top: " + (" · ".join(
+                        f"{k}: {v}" for k, v in sorted(summary["troops"].items(), key=lambda kv: -kv[1])[:8]) or "sin tropas escaneadas"))
+                    lines.append(f"Escudos: {summary['shields']['on']} on · {summary['shields']['off']} off · {summary['shields']['unknown']} unknown")
+                    lines.append(f"Con coordenadas: {summary['located']} · sin héroes/gear visible: {summary['no_gear']} · sin tropas escaneadas: {summary['no_troops']} (desconocido, no cero)")
+                    if not summary["members"]:
+                        lines.append("La API no devolvió members_full todavía; no se inventa auditoría.")
+                    content = "\n".join(lines)[:1950]
+                    sections = [("Auditoría", lines[1:5]),
+                                ("Rangos", [" · ".join(
+                                    f"{k}: {v}" for k, v in sorted(summary["ranks"].items())) or "—"]),
+                                ("Nota", ["Manual con confirmación",
+                                          "Unknown ≠ sin escudo",
+                                          "Sin gear visible ≠ cero"])]
+                    title = f"[{tag}] {name} Auditoría"
             elif page == "boards":
                 sections = [
                     ("Power", top_rows("power", "power", "total_power",
@@ -8343,8 +8779,25 @@ class TkaOracle(commands.Cog):
                 member_page=view.member_page,
                 hive_mode=("list" if view.hive_mode == "map" else "map"))
             return
+        if action in ("composition", "audit"):
+            actx[action + "_owner"] = getattr(
+                getattr(interaction, "user", None), "id", None)
+        if action in ("composition_confirm", "audit_confirm"):
+            page = action.removesuffix("_confirm")
+            owner = actx.get(page + "_owner")
+            if owner and getattr(getattr(interaction, "user", None),
+                                 "id", None) != owner:
+                await interaction.response.send_message(
+                    "Solo quien abrió esta confirmación puede gastar la cuota.",
+                    ephemeral=True)
+                return
+            actx[page + "_confirmed"] = True
+            await interaction.response.defer()
+            await self._alliance_show(interaction, actx, page)
+            return
         if action in ("overview", "members", "boards", "activity",
-                      "joined", "furnace", "hive", "events"):
+                      "joined", "furnace", "hive", "events",
+                      "composition", "audit", "history"):
             await interaction.response.defer()
             await self._alliance_show(interaction, actx, action)
             return
@@ -9208,12 +9661,18 @@ class TkaOracle(commands.Cog):
             return
         p = _player_from(data)
         await asyncio.to_thread(_record_progression, fid, p, data)
+        appointments = None
+        if p.get("office") not in (None, "", 0, "0") and p.get("kid"):
+            _ast, adata = await self._get(
+                f"/states/{p['kid']}/appointments", {"wait": 0})
+            appointments = adata if _ast == 200 and isinstance(adata, dict) else None
         ctx = {
             "fid": fid, "jugador": jugador, "lang": lang, "note": note,
             "player": p, "data": data, "stats_data": stats_data,
             "avatar_bytes": await self._player_avatar_bytes(p, data, fid),
             "owner_id": getattr(getattr(interaction, "user", None),
                                 "id", None),
+            "appointments": appointments,
         }
         view = _PlayerMenuView(self, ctx, "overview")
         png = await self._perfil_page_png(ctx, "overview")
@@ -9230,9 +9689,15 @@ class TkaOracle(commands.Cog):
         caption = (f"Perfil de **{p.get('nick_name') or 'Jugador'}** • "
                    f"Estado {p.get('kid', '—')} • FID {p.get('fid', fid)}\n"
                    f"{_source_confidence_text(ctx['data'], p, lang)}")
+        fine = _player_fine_lines(p, ctx.get("appointments"))
+        if fine:
+            caption = caption + "\n" + "\n".join(fine)
+        ratios = _exclusive_ratio_lines(p)
+        if ratios:
+            caption = caption + "\n🗡️ " + " · ".join(ratios[:2])
         if ctx.get("note"):
             caption = f"{caption}\n{ctx['note']}"
-        return caption
+        return caption[:1950]
 
     async def _perfil_page_png(self, ctx, page):
         p, fid = ctx["player"], ctx["fid"]
@@ -9858,8 +10323,11 @@ class TkaOracle(commands.Cog):
         facs.sort(key=lambda f: (0 if f.get("is_vulnerable") or f.get("state") == "vulnerable" else 1,
                                  -_int0(f.get("level")), _int0(f.get("end_time")) or 9999999999))
         embed = _card(f"🏰 Instalaciones — Estado {kid}", lang=lang)
+        merged = _merged_notice(data, kid)
+        if merged:
+            embed.description = merged
         if not facs:
-            embed.description = "Ninguna instalación coincide con ese filtro ahora mismo."
+            embed.description = ((merged + "\n") if merged else "") + "Ninguna instalación coincide con ese filtro ahora mismo."
         else:
             # Discord: máx 1024 caracteres por campo; se parte en campos.
             lines = [_facility_line(f) for f in facs[:30]]

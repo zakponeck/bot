@@ -72,7 +72,7 @@ MAPA = {
                 "Simulador de batalla con el último escaneo de Whiteout Stats (estimación)."),
     # --- /estado ---
     "estado": ("estado", "info",
-               "Tarjeta Oracle: Overview, SvS, Boards, Alliances, Furnace, Activity y mapa."),
+               "Tarjeta Oracle: SvS, boards, alianzas, eventos, gobierno, transfers e historial."),
     "buscar-estados": ("estado", "buscar",
                        "Busca estados por rango de poder o actividad."),
     "top-estados": ("estado", "ranking",
@@ -99,7 +99,7 @@ MAPA = {
                       "Historial SvS gratis: prep, castillo, rivales y rey."),
     # --- /alianza ---
     "alianza": ("alianza", "info",
-                "Tarjeta Oracle: Overview, Members, Boards, Activity, Joined, Furnace y Hive map."),
+                "Tarjeta Oracle: miembros, hive, eventos, composición, auditoría e historial."),
     "hive": ("alianza", "colmena",
              "Colmena: miembros con coordenadas y escudo."),
     "register": ("alianza", "registrar",
@@ -108,6 +108,8 @@ MAPA = {
                    "Sal de tu alianza registrada en el bot."),
     "settings": ("alianza", "ajustes",
                  "Ajustes del bot: alianzas, canales, llave y admins."),
+    "alianza-comparar": ("alianza", "comparar",
+                         "Compara composición de 2 alianzas, con confirmación de costo."),
     # --- /transferencias ---
     "transfers": ("transferencias", "ventana",
                   "Ventana de transferencias: lo que sí sabemos, sin inventar."),
@@ -167,6 +169,8 @@ MAPA = {
                               "Cada cuánto se manda el respaldo por DM."),
     "respaldo-dm-ahora": ("admin", "respaldo-ahora",
                           "Manda el respaldo por DM ahora mismo."),
+    "alertas-whiteout": ("admin", "alertas-whiteout",
+                         "Alertas Whiteout opt-in: configurar sin activar."),
 }
 
 # Duplicados que salen del menú (la función sigue en su gemelo mejor).
