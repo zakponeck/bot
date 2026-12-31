@@ -4028,6 +4028,49 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
     return buf.getvalue()
 
 
+STATE_MENU_PAGES = (
+    ("overview", "Overview", "Resumen del estado"),
+    ("boards", "Boards", "Tableros gratis del estado"),
+    ("alliances", "Alliances", "Top alianzas poder/kills"),
+    ("furnace", "Furnace", "Top horno del estado"),
+    ("furnace_history", "Furnace history", "Historial SvS/rey gratis"),
+    ("activity", "Activity", "Actividad 7/14/30 días"),
+)
+
+def render_state_page_card(kid, title, sections, note="Whiteout Stats gratis"):
+    """Página genérica naranja TKA para el menú de estado estilo Oracle.
+    sections: [(titulo, [(rank,label,score),...] o [texto,...])]"""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    W,H=1600,1000
+    img=Image.new("RGB",(W,H),(5,5,8)); d=_arena_bg(img,W,H)
+    d.text((56,44),"STATE "+str(kid),font=_chief_card_font(30,True),fill=(255,176,0))
+    d.text((56,84),title,font=_chief_card_font(62,True),fill="white")
+    d.line([(56,176),(W-56,176)],fill=(255,122,0,140),width=3)
+    secs=[x for x in (sections or [])][:4]
+    cols=2 if len(secs)>1 else 1
+    cw=720 if cols==2 else 1488
+    for idx,(sec_title,rows) in enumerate(secs):
+        x=56+(idx%cols)*(cw+48); y=210+(idx//cols)*360
+        d.rounded_rectangle([x,y,x+cw,y+330],radius=24,fill=(12,10,10,232),outline=(255,122,0),width=3)
+        d.text((x+28,y+22),str(sec_title).upper()[:42],font=_chief_card_font(27,True),fill=(255,176,0))
+        if not rows:
+            d.text((x+28,y+84),"Sin datos gratis",font=_chief_card_font(30,True),fill=(160,140,120))
+        for j,row in enumerate(list(rows)[:5]):
+            yy=y+76+j*50
+            if isinstance(row,(tuple,list)) and len(row)>=3:
+                rank,label,score=row[:3]
+                d.text((x+28,yy),f"#{rank}",font=_chief_card_font(29,True),fill=(255,122,0))
+                d.text((x+104,yy),_fit_text(d,str(label),_chief_card_font(29,True),cw-300),font=_chief_card_font(29,True),fill="white")
+                d.text((x+cw-28,yy),str(score),font=_chief_card_font(29,True),fill=(255,226,196),anchor="ra")
+            else:
+                d.text((x+28,yy),_fit_text(d,str(row),_chief_card_font(29,True),cw-56),font=_chief_card_font(29,True),fill="white")
+    _tablas_footer(d,W,H,note)
+    import io; buf=io.BytesIO(); img.save(buf,format="PNG"); return buf.getvalue()
+
+
 def render_state_map_card(kid, facilities) -> bytes | None:
     """State map propio: instalaciones gratis con coordenadas.
 
@@ -6504,20 +6547,33 @@ class _PlayerMenuView(discord.ui.View):
         await self.cog._perfil_refresh(interaction, self)
 
 class _StateMenuView(discord.ui.View):
-    """Botones Info/Mapa para /estado (cualquier estado, sin pago).
+    """Menú desplegable estilo Oracle + Info/Mapa para /estado.
 
-    Cambiar de página usa datos ya pedidos; no gasta cuota.
+    Overview/Boards/Alliances/Furnace/Furnace history/Activity con
+    datos gratis; sin Events/Prep/World chat de pago.
     """
-    def __init__(self, cog, ctx, page="info"):
+    def __init__(self, cog, ctx, page="overview"):
         super().__init__(timeout=900)
         self.cog, self.ctx, self.page = cog, ctx, page
-        for label, value in (("State info", "info"), ("State map", "map")):
+        select = discord.ui.Select(
+            placeholder="Overview",
+            options=[discord.SelectOption(label=label, value=value,
+                                          description=desc,
+                                          default=(value == page))
+                     for value, label, desc in STATE_MENU_PAGES], row=0)
+        select.callback = self._on_select
+        self.add_item(select)
+        for label, value in (("State info", "overview"), ("State map", "map")):
             b = discord.ui.Button(
                 label=label,
                 style=(discord.ButtonStyle.primary if value == page
-                       else discord.ButtonStyle.secondary), row=0)
+                       else discord.ButtonStyle.secondary), row=1)
             b.callback = self._make(value)
             self.add_item(b)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        await self.cog._estado_show(
+            interaction, self, interaction.data["values"][0])
 
     def _make(self, page):
         async def _cb(interaction: discord.Interaction):
@@ -7189,7 +7245,8 @@ class TkaOracle(commands.Cog):
             ctx = {"kid": kid, "state": s, "lang": lang,
                    "alliance_rows": rows_by_key.get("alliance_power"),
                    "player_rows": rows_by_key.get("personal_power"),
-                   "king": king, "facilities": facilities}
+                   "king": king, "facilities": facilities,
+                   "history": hist[1] if isinstance(hist, tuple) and len(hist)==2 and hist[0]==200 else None, "boards_cache": {}}
             png = await asyncio.to_thread(
                 render_state_card, s, ctx["alliance_rows"],
                 ctx["player_rows"], king)
@@ -7197,7 +7254,7 @@ class TkaOracle(commands.Cog):
                 await self._send_file(
                     interaction, png, f"estado-{kid}.png",
                     f"State **{kid}** • Whiteout Stats gratis",
-                    view=_StateMenuView(self, ctx, "info"))
+                    view=_StateMenuView(self, ctx, "overview"))
             else:
                 await self._send(interaction, embed)
         except Exception as exc:  # nunca dejar un defer sin respuesta
@@ -7212,15 +7269,82 @@ class TkaOracle(commands.Cog):
     async def _estado_show(self, interaction, view, page):
         await interaction.response.defer()
         ctx = view.ctx
+        kid = ctx["kid"]
+        async def board(key, limit=10):
+            cache = ctx.setdefault("boards_cache", {})
+            if key not in cache:
+                st, data = await self._get(
+                    f"/states/{kid}/ranks", {"board": key, "limit": limit})
+                cache[key] = _rows_from(data) if st == 200 else []
+            return cache[key]
         if page == "map":
             png = await asyncio.to_thread(
-                render_state_map_card, ctx["kid"], ctx.get("facilities"))
-            name = f"estado-mapa-{ctx['kid']}.png"
-        else:
+                render_state_map_card, kid, ctx.get("facilities"))
+            name = f"estado-mapa-{kid}.png"
+        elif page in ("overview", "info"):
+            page = "overview"
             png = await asyncio.to_thread(
                 render_state_card, ctx["state"], ctx.get("alliance_rows"),
                 ctx.get("player_rows"), ctx.get("king"))
-            name = f"estado-{ctx['kid']}.png"
+            name = f"estado-{kid}.png"
+        else:
+            if page == "boards":
+                kills, lab, mig, hero = await asyncio.gather(
+                    board("kills"), board("labyrinth"),
+                    board("migrant_score"), board("hero_total"))
+                sections = [
+                    ("Personal Power", _state_top_lines(ctx.get("player_rows"))),
+                    ("Kill Count", _state_top_lines(kills)),
+                    ("The Labyrinth", _state_top_lines(lab)),
+                    ("Transfer Score", _state_top_lines(mig))]
+                title = "Boards"
+            elif page == "alliances":
+                ak = await board("alliance_kills")
+                sections = [
+                    ("Alliance Power", _state_top_lines(ctx.get("alliance_rows"))),
+                    ("Alliance Kills", _state_top_lines(ak))]
+                title = "Alliances"
+            elif page == "furnace":
+                rows = await board("furnace")
+                lines = []
+                for i, r in enumerate(rows[:5]):
+                    if isinstance(r, dict):
+                        lines.append((i + 1, r.get("nick_name") or r.get("name") or "?",
+                                      _furnace(r.get("score", r.get("furnace_level")))))
+                s = ctx.get("state") or {}
+                sections = [("Top Furnace", lines),
+                            ("State", [f"Jugadores: {_num(s.get('player_count'))}",
+                                       f"Activos 30d: {_num(s.get('active_30d'))}",
+                                       f"Empujando horno 7d: {_num(s.get('tc_pushers_7d'))}"])]
+                title = "Furnace"
+            elif page == "furnace_history":
+                rows = ((ctx.get("history") or {}).get("svs") or [])
+                lines = []
+                for r in rows[:5]:
+                    if isinstance(r, dict):
+                        king = (r.get("king") or {}).get("name", "—")
+                        lines.append(f"SvS {r.get('season','—')} vs {r.get('opponent_kid', r.get('opponent','—'))} • Rey: {king}")
+                sections = [("SvS / King history (gratis)", lines),
+                            ("Nota", ["Historial de horno por jugador:",
+                                      "no lo da la API gratis;",
+                                      "no se inventa."])]
+                title = "Furnace history"
+            else:  # activity
+                s = ctx.get("state") or {}
+                sections = [
+                    ("Activity", [f"Activos 7d: {_num(s.get('active_7d'))}",
+                                  f"Activos 14d: {_num(s.get('active_14d'))}",
+                                  f"Activos 30d: {_num(s.get('active_30d'))}",
+                                  f"En el mapa: {_num(s.get('located'))}",
+                                  f"Registrados: {_num(s.get('player_count'))}"]),
+                    ("Health / Growth", [f"Salud: {_num(s.get('health'))}",
+                                         f"Poder +7d: {_power(s.get('power_gain_7d'))}",
+                                         f"Rank actividad: #{_num(s.get('activity_rank'))}",
+                                         f"Rank poder: #{_num(s.get('power_rank'))}"])]
+                title = "Activity"
+            png = await asyncio.to_thread(
+                render_state_page_card, kid, title, sections)
+            name = f"estado-{page}-{kid}.png"
         if not png:
             await interaction.followup.send(
                 "No se pudo dibujar esa tarjeta; la anterior sigue válida.",

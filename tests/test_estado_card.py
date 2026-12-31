@@ -4,7 +4,8 @@ import io
 from PIL import Image
 
 from cogs.tka_oracle import (
-    _StateMenuView, render_state_card, render_state_map_card)
+    STATE_MENU_PAGES, _StateMenuView, render_state_card,
+    render_state_map_card, render_state_page_card)
 
 STATE = {"kid": 2087, "player_count": 4865, "active_30d": 2100,
          "alliance_count": 120, "power": 9_800_000_000,
@@ -33,4 +34,17 @@ def test_state_map_png_instalaciones():
 
 def test_state_menu_botones():
     view = _StateMenuView(cog=None, ctx={"kid": 2087}, page="map")
-    assert [b.label for b in view.children] == ["State info", "State map"]
+    assert [o.label for o in view.children[0].options] == [
+        "Overview", "Boards", "Alliances", "Furnace",
+        "Furnace history", "Activity"]
+    assert [b.label for b in view.children[1:]] == ["State info", "State map"]
+    assert [p[0] for p in STATE_MENU_PAGES] == [
+        "overview", "boards", "alliances", "furnace",
+        "furnace_history", "activity"]
+
+
+def test_state_page_card_png():
+    png = render_state_page_card(
+        1359, "Boards", [("Kill Count", [(1, "Ejemplo", "1.2B")]),
+                         ("Activity", ["Activos 7d: 100"])])
+    assert Image.open(io.BytesIO(png)).size == (1600, 1000)
