@@ -205,6 +205,8 @@ def organizar_arbol(tree):
             sueltos[viejo] = tree.remove_command(viejo)
     movidos = 0
     for viejo, (grupo_nombre, nuevo, descripcion) in MAPA.items():
+        if viejo in DESCARTADOS:
+            continue  # duplicado: sale del menú, no va a grupo
         cmd = sueltos.get(viejo)
         if cmd is None:
             continue  # ya agrupado o ese cog no cargó
@@ -222,9 +224,17 @@ def organizar_arbol(tree):
         movidos += 1
     descartados = 0
     for viejo in DESCARTADOS:
+        if viejo in sueltos:
+            descartados += 1  # sacado arriba y no movido a grupo
+            continue
         if tree.get_command(viejo) is not None:
             tree.remove_command(viejo)
             descartados += 1
+        for grupo in list(tree.get_commands()):
+            if isinstance(grupo, app_commands.Group) \
+                    and grupo.get_command(viejo) is not None:
+                grupo.remove_command(viejo)
+                descartados += 1
     # /pimp -> /tema con subcomandos en español.
     tema = tree.get_command("pimp")
     if isinstance(tema, app_commands.Group):

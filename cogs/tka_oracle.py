@@ -3931,6 +3931,54 @@ def _state_top_lines(rows, limit=5):
     return out
 
 
+ALLIANCES_PAGE_SIZE = 15
+
+
+def _alliance_rows_merged(power_rows, kills_rows=None):
+    """Filas de alianzas para la lista estilo Oracle: poder + kills.
+
+    Solo datos gratis de los tableros alliance_power/alliance_kills;
+    miembros solo si la fila los trae (nunca se inventan)."""
+    kills = {}
+    for r in kills_rows or []:
+        if isinstance(r, dict) and r.get("abbr"):
+            kills[str(r["abbr"])] = r.get("score", r.get("kills"))
+    out = []
+    for i, r in enumerate(power_rows or []):
+        if not isinstance(r, dict) or not r.get("abbr"):
+            continue
+        out.append({
+            "rank": r.get("rank") or i + 1,
+            "abbr": str(r["abbr"]),
+            "name": r.get("name") or "",
+            "power": r.get("score", r.get("power")),
+            "kills": kills.get(str(r["abbr"]), r.get("kills")),
+            "members": r.get("members", r.get("count")),
+        })
+    return out
+
+
+def _alliances_page_text(kid, rows, page=0):
+    """Texto paginado State <kid> — Alliances como Oracle."""
+    total_pages = max(1, (len(rows) + ALLIANCES_PAGE_SIZE - 1)
+                      // ALLIANCES_PAGE_SIZE)
+    page = min(max(0, page), total_pages - 1)
+    chunk = rows[page * ALLIANCES_PAGE_SIZE:(page + 1) * ALLIANCES_PAGE_SIZE]
+    lines = [f"**State {kid} — Alliances**"]
+    for r in chunk:
+        bits = [f"`#{int(r['rank']):03d}` **[{r['abbr']}] {r['name']}**",
+                _power(r.get("power"))]
+        if r.get("members") is not None:
+            bits.append(f"{_num(r['members'])} members")
+        if r.get("kills") is not None:
+            bits.append(f"{_power(r['kills'])} kills")
+        lines.append(" · ".join(bits))
+    if not chunk:
+        lines.append("Sin alianzas en el tablero gratis.")
+    lines.append(f"Página {page + 1}/{total_pages} · Whiteout Stats gratis")
+    return "\n".join(lines), page, total_pages
+
+
 def render_state_card(state, alliance_rows=None, player_rows=None,
                       king=None) -> bytes | None:
     """State info estilo Oracle para CUALQUIER estado, naranja TKA.
@@ -4030,6 +4078,7 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
 
 STATE_MENU_PAGES = (
     ("overview", "Overview", "Resumen del estado"),
+    ("svs", "State vs State", "Historial SvS/rey gratis"),
     ("boards", "Boards", "Tableros gratis del estado"),
     ("alliances", "Alliances", "Top alianzas poder/kills"),
     ("furnace", "Furnace", "Top horno del estado"),
@@ -6515,7 +6564,9 @@ class _PlayerMenuView(discord.ui.View):
         alliance = _alliance_dict(p)
         buttons = [
             (f"S{p.get('kid', '—')}", "state"),
-            (f"[{alliance.get('abbr', '—')}] Alliance", "alliance"),
+            (f"[{(alliance.get('abbr')
+                   or (ctx.get('back_alliance') or {}).get('tag')
+                   or '—')}] Alliance", "alliance"),
             ("Locate on map", "map"),
             ("Island", "island"),
         ]
@@ -6528,6 +6579,12 @@ class _PlayerMenuView(discord.ui.View):
             label="🔄 Refrescar", style=discord.ButtonStyle.primary, row=2)
         btn.callback = self._on_refresh
         self.add_item(btn)
+        if ctx.get("back_alliance"):
+            back = discord.ui.Button(
+                label="← Alianza", style=discord.ButtonStyle.secondary,
+                row=2)
+            back.callback = self._on_back
+            self.add_item(back)
 
     def _make_button(self, action):
         async def _cb(interaction: discord.Interaction):
@@ -6537,6 +6594,9 @@ class _PlayerMenuView(discord.ui.View):
     async def _on_select(self, interaction: discord.Interaction):
         page = interaction.data["values"][0]
         await self.cog._perfil_show(interaction, self, page)
+
+    async def _on_back(self, interaction: discord.Interaction):
+        await self.cog._player_back(interaction, self)
 
     async def _on_refresh(self, interaction: discord.Interaction):
         if interaction.user.id != self.ctx.get("owner_id"):
@@ -6549,14 +6609,17 @@ class _PlayerMenuView(discord.ui.View):
 class _StateMenuView(discord.ui.View):
     """Menú desplegable estilo Oracle + Info/Mapa para /estado.
 
-    Overview/Boards/Alliances/Furnace/Furnace history/Activity con
-    datos gratis; sin Events/Prep/World chat de pago.
+    Overview/State vs State/Boards/Alliances/Furnace/Furnace
+    history/Activity con datos gratis; sin Events/Prep/World chat
+    de pago. En Alliances: lista paginada + "Open an alliance".
     """
-    def __init__(self, cog, ctx, page="overview"):
+    def __init__(self, cog, ctx, page="overview", alliance_page=0):
         super().__init__(timeout=900)
         self.cog, self.ctx, self.page = cog, ctx, page
+        self.alliance_page = alliance_page
         select = discord.ui.Select(
-            placeholder="Overview",
+            placeholder=dict((v, label) for v, label, _d
+                             in STATE_MENU_PAGES).get(page, "Overview"),
             options=[discord.SelectOption(label=label, value=value,
                                           description=desc,
                                           default=(value == page))
@@ -6570,6 +6633,39 @@ class _StateMenuView(discord.ui.View):
                        else discord.ButtonStyle.secondary), row=1)
             b.callback = self._make(value)
             self.add_item(b)
+        if page == "alliances":
+            rows = ctx.get("alliance_full") or []
+            total = max(1, (len(rows) + ALLIANCES_PAGE_SIZE - 1)
+                        // ALLIANCES_PAGE_SIZE)
+            page_i = min(max(0, alliance_page), total - 1)
+            self.alliance_page = page_i
+            for label, target in (("«", 0), ("‹", page_i - 1),
+                                  (f"{page_i + 1} / {total}", None),
+                                  ("›", page_i + 1), ("»", total - 1)):
+                b = discord.ui.Button(
+                    label=label, style=discord.ButtonStyle.secondary,
+                    row=2, disabled=(target is None or target == page_i
+                                     or target < 0 or target >= total))
+                if target is not None:
+                    b.callback = self._make_page(target)
+                self.add_item(b)
+            chunk = rows[page_i * ALLIANCES_PAGE_SIZE:
+                         (page_i + 1) * ALLIANCES_PAGE_SIZE]
+            if chunk:
+                sel = discord.ui.Select(
+                    placeholder="Open an alliance", row=3,
+                    options=[discord.SelectOption(
+                        label=f"[{r['abbr']}] {r['name']}"[:100],
+                        value=str(r["abbr"])[:100],
+                        description=(
+                            f"{_power(r.get('power'))}"
+                            + (f" · {_num(r['members'])} members"
+                               if r.get("members") is not None else "")
+                            + (f" · {_power(r['kills'])} kills"
+                               if r.get("kills") is not None else "")
+                        )[:100]) for r in chunk])
+                sel.callback = self._on_open_alliance
+                self.add_item(sel)
 
     async def _on_select(self, interaction: discord.Interaction):
         await self.cog._estado_show(
@@ -6579,6 +6675,64 @@ class _StateMenuView(discord.ui.View):
         async def _cb(interaction: discord.Interaction):
             await self.cog._estado_show(interaction, self, page)
         return _cb
+
+    def _make_page(self, target):
+        async def _cb(interaction: discord.Interaction):
+            await self.cog._estado_show(
+                interaction, self, "alliances", alliance_page=target)
+        return _cb
+
+    async def _on_open_alliance(self, interaction: discord.Interaction):
+        await self.cog._estado_open_alliance(
+            interaction, self, interaction.data["values"][0])
+
+
+class _AllianceMenuView(discord.ui.View):
+    """Tarjeta de alianza estilo Oracle: Open a player + vuelta.
+
+    Solo datos gratis del roster; sin Prep Rating/Snapshots/Notice
+    de pago. Botones: S<estado> y Alliances vuelven a la tarjeta de
+    estado; Power/Furnace reordenan el roster ya pedido (sin cuota).
+    """
+    def __init__(self, cog, actx, sort="power"):
+        super().__init__(timeout=900)
+        self.cog, self.actx, self.sort = cog, actx, sort
+        roster = actx.get("roster_sorted") or []
+        options = []
+        for i, m in enumerate(roster[:25]):
+            fid = _member_field(m, "fid", "id", "chief_id")
+            if fid is None:
+                continue
+            name = _member_field(m, "nick_name", "name") or "?"
+            power = _member_field(m, "power", "total_power", "score")
+            furnace = _member_field(m, "furnace_level", "furnace")
+            options.append(discord.SelectOption(
+                label=f"#{i + 1} {name}"[:100], value=str(fid),
+                description=f"{_power(power)} · {_furnace(furnace)}"[:100]))
+        if options:
+            sel = discord.ui.Select(
+                placeholder="Open a player...", options=options, row=0)
+            sel.callback = self._on_open_player
+            self.add_item(sel)
+        buttons = ((f"S{actx['kid']}", "state"), ("Alliances", "alliances"),
+                   ("Power", "power"), ("Furnace", "furnace"))
+        for label, action in buttons:
+            b = discord.ui.Button(
+                label=label,
+                style=(discord.ButtonStyle.primary
+                       if action == sort else discord.ButtonStyle.secondary),
+                row=1)
+            b.callback = self._make(action)
+            self.add_item(b)
+
+    def _make(self, action):
+        async def _cb(interaction: discord.Interaction):
+            await self.cog._alliance_button(interaction, self, action)
+        return _cb
+
+    async def _on_open_player(self, interaction: discord.Interaction):
+        await self.cog._alliance_open_player(
+            interaction, self, interaction.data["values"][0])
 
 
 class TkaOracle(commands.Cog):
@@ -7266,17 +7420,20 @@ class TkaOracle(commands.Cog):
             ))
 
 
-    async def _estado_show(self, interaction, view, page):
+    async def _estado_show(self, interaction, view, page,
+                           alliance_page=0):
         await interaction.response.defer()
         ctx = view.ctx
         kid = ctx["kid"]
+        content = f"State **{kid}** • Whiteout Stats gratis"
         async def board(key, limit=10):
             cache = ctx.setdefault("boards_cache", {})
-            if key not in cache:
+            ckey = (key, limit)
+            if ckey not in cache:
                 st, data = await self._get(
                     f"/states/{kid}/ranks", {"board": key, "limit": limit})
-                cache[key] = _rows_from(data) if st == 200 else []
-            return cache[key]
+                cache[ckey] = _rows_from(data) if st == 200 else []
+            return cache[ckey]
         if page == "map":
             png = await asyncio.to_thread(
                 render_state_map_card, kid, ctx.get("facilities"))
@@ -7298,11 +7455,39 @@ class TkaOracle(commands.Cog):
                     ("The Labyrinth", _state_top_lines(lab)),
                     ("Transfer Score", _state_top_lines(mig))]
                 title = "Boards"
+            elif page == "svs":
+                rows = ((ctx.get("history") or {}).get("svs") or [])
+                lines = []
+                for r in rows[:8]:
+                    if isinstance(r, dict):
+                        king = (r.get("king") or {}).get("name", "—")
+                        lines.append(
+                            f"SvS {r.get('season', '—')} vs "
+                            f"S{r.get('opponent_kid', r.get('opponent', '—'))}"
+                            f" • Rey: {king}")
+                sections = [("State vs State (historial gratis)", lines),
+                            ("Nota", ["MMR, probabilidades y Prep:",
+                                      "datos de Oracle/Frosty de pago;",
+                                      "no se inventan."])]
+                title = "State vs State"
             elif page == "alliances":
-                ak = await board("alliance_kills")
+                if not ctx.get("alliance_full"):
+                    ap, ak = await asyncio.gather(
+                        board("alliance_power", 100),
+                        board("alliance_kills", 100))
+                    ctx["alliance_full"] = _alliance_rows_merged(ap, ak)
+                content, alliance_page, _total = _alliances_page_text(
+                    kid, ctx["alliance_full"], alliance_page)
                 sections = [
-                    ("Alliance Power", _state_top_lines(ctx.get("alliance_rows"))),
-                    ("Alliance Kills", _state_top_lines(ak))]
+                    ("Alliance Power",
+                     _state_top_lines(ctx.get("alliance_rows"))),
+                    ("Alliance Kills", [
+                        (r["rank"], f"[{r['abbr']}] {r['name']}",
+                         _power(r.get("kills")))
+                        for r in sorted(
+                            ctx["alliance_full"],
+                            key=lambda x: _int0(x.get("kills")),
+                            reverse=True)[:5]])]
                 title = "Alliances"
             elif page == "furnace":
                 rows = await board("furnace")
@@ -7353,7 +7538,145 @@ class TkaOracle(commands.Cog):
         import io
         file = discord.File(io.BytesIO(png), filename=name)
         await interaction.edit_original_response(
-            attachments=[file], view=_StateMenuView(self, ctx, page))
+            content=content, attachments=[file],
+            view=_StateMenuView(self, ctx, page,
+                                alliance_page=alliance_page))
+
+    async def _estado_open_alliance(self, interaction, view, tag):
+        """Open an alliance: tarjeta de alianza en el mismo mensaje."""
+        await interaction.response.defer()
+        ctx, kid = view.ctx, view.ctx["kid"]
+        cache = ctx.setdefault("alliance_cache", {})
+        if tag not in cache:
+            status, data = await self._get_alliance(kid, tag)
+            if status != 200 or not isinstance(data, dict):
+                await interaction.followup.send(
+                    f"No pude leer [{tag}] ahora (API gratis).",
+                    ephemeral=True)
+                return
+            info, roster = _alliance_parts(data)
+            row = next((r for r in ctx.get("alliance_full") or []
+                        if r["abbr"] == tag), {})
+            info = {**row, **{k: v for k, v in info.items()
+                              if v not in (None, "")}}
+            cache[tag] = {"state_ctx": ctx, "kid": kid, "tag": tag,
+                          "info": info, "roster": roster,
+                          "alliance_page": view.alliance_page}
+        await self._alliance_show(interaction, cache[tag], "power")
+
+    def _alliance_sorted(self, actx, sort):
+        roster = list(actx.get("roster") or [])
+        if sort == "furnace":
+            roster.sort(key=lambda m: _int0(_member_field(
+                m, "furnace_level", "furnace")), reverse=True)
+        else:
+            roster.sort(key=lambda m: _int0(_member_field(
+                m, "power", "total_power", "score")), reverse=True)
+        return roster
+
+    async def _alliance_show(self, interaction, actx, sort="power"):
+        info, kid, tag = actx["info"], actx["kid"], actx["tag"]
+        roster = self._alliance_sorted(actx, sort)
+        actx["roster_sorted"] = roster
+        total_power = _int0(info.get("power")) or sum(
+            _int0(_member_field(m, "power", "total_power", "score"))
+            for m in roster)
+        top = []
+        for i, m in enumerate(roster[:6]):
+            power = _member_field(m, "power", "total_power", "score")
+            share = (f" · {_int0(power) * 100 / total_power:.2f}%"
+                     if total_power else "")
+            top.append((i + 1,
+                        str(_member_field(m, "nick_name", "name") or "?"),
+                        f"{_power(power)}{share}"))
+        sections = [
+            ("Top members", top),
+            ("Alliance", [
+                f"Poder: {_power(info.get('power'))}",
+                f"Kills: {_power(info.get('kills'))}",
+                f"Miembros: {_num(info.get('count', info.get('members')))}"
+                f" · Roster escaneado: {len(roster)}",
+                f"Líder: {info.get('leader_name') or '—'}",
+                f"Rank poder: #{_num(info.get('power_rank', info.get('rank')))}",
+                "Prep/Snapshots/Notice: pago, no se inventan."])]
+        png = await asyncio.to_thread(
+            render_state_page_card, kid,
+            f"[{tag}] {info.get('name', '')}"[:48], sections)
+        if not png:
+            await interaction.followup.send(
+                "No se pudo dibujar la alianza; la lista sigue válida.",
+                ephemeral=True)
+            return
+        import io
+        await interaction.edit_original_response(
+            content=(f"**[{tag}] {info.get('name', '')}** • State {kid} "
+                     "• Whiteout Stats gratis"),
+            attachments=[discord.File(io.BytesIO(png),
+                                      filename=f"alianza-{tag}-{kid}.png")],
+            view=_AllianceMenuView(self, actx, sort))
+
+    async def _alliance_button(self, interaction, view, action):
+        actx = view.actx
+        if action in ("power", "furnace"):
+            await interaction.response.defer()
+            await self._alliance_show(interaction, actx, action)
+            return
+        # Volver a la tarjeta de estado (misma página de alianzas).
+        state_view = _StateMenuView(
+            self, actx["state_ctx"], "alliances",
+            alliance_page=actx.get("alliance_page", 0))
+        await self._estado_show(
+            interaction, state_view,
+            "overview" if action == "state" else "alliances",
+            alliance_page=actx.get("alliance_page", 0))
+
+    async def _alliance_open_player(self, interaction, view, fid_raw):
+        """Open a player: perfil estilo Oracle en el mismo mensaje."""
+        await interaction.response.defer()
+        actx = view.actx
+        try:
+            fid = int(fid_raw)
+        except (TypeError, ValueError):
+            await interaction.followup.send(
+                "Ese jugador no trae FID escaneado.", ephemeral=True)
+            return
+        cache = actx.setdefault("player_cache", {})
+        if fid not in cache:
+            status, data, stats_data = await self._perfil_fetch(fid)
+            if status != 200 or not isinstance(data, dict):
+                await interaction.followup.send(
+                    "No pude leer ese jugador ahora (API gratis).",
+                    ephemeral=True)
+                return
+            p = _player_from(data)
+            await asyncio.to_thread(_record_progression, fid, p, data)
+            cache[fid] = {
+                "fid": fid, "jugador": str(fid),
+                "lang": actx["state_ctx"].get("lang", "es"),
+                "note": None, "player": p, "data": data,
+                "stats_data": stats_data,
+                "avatar_bytes": await self._player_avatar_bytes(p, data, fid),
+                "owner_id": getattr(getattr(interaction, "user", None),
+                                    "id", None),
+                "back_alliance": actx}
+        ctx = cache[fid]
+        png = await self._perfil_page_png(ctx, "overview")
+        if not png:
+            await interaction.followup.send(
+                "No se pudo dibujar el perfil; la alianza sigue válida.",
+                ephemeral=True)
+            return
+        import io
+        await interaction.edit_original_response(
+            content=self._perfil_caption(ctx),
+            attachments=[discord.File(
+                io.BytesIO(png), filename=f"perfil-overview-{fid}.png")],
+            view=_PlayerMenuView(self, ctx, "overview"))
+
+    async def _player_back(self, interaction, view):
+        await interaction.response.defer()
+        await self._alliance_show(
+            interaction, view.ctx["back_alliance"], "power")
 
     # -- /prep (SvS) --
 
@@ -8230,6 +8553,17 @@ class TkaOracle(commands.Cog):
         p = ctx["player"]
         if action in ("map", "island"):
             await self._perfil_show(interaction, view, action)
+            return
+        if action == "state" and ctx.get("back_alliance"):
+            actx = ctx["back_alliance"]
+            state_view = _StateMenuView(
+                self, actx["state_ctx"], "overview")
+            await self._estado_show(interaction, state_view, "overview")
+            return
+        if action == "alliance" and ctx.get("back_alliance"):
+            await interaction.response.defer()
+            await self._alliance_show(
+                interaction, ctx["back_alliance"], "power")
             return
         await interaction.response.defer(ephemeral=True)
         if action == "state":
