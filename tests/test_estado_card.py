@@ -4,9 +4,10 @@ import io
 from PIL import Image
 
 from cogs.tka_oracle import (
-    STATE_MENU_PAGES, _AllianceMenuView, _StateMenuView,
-    _alliance_rows_merged, _alliances_page_text, render_state_card,
-    render_state_map_card, render_state_page_card)
+    ALLIANCE_MENU_PAGES, STATE_MENU_PAGES, _AllianceMenuView,
+    _StateMenuView, _alliance_rows_merged, _alliances_page_text,
+    _hive_list_text, _hive_summary, render_hive_map_card,
+    render_state_card, render_state_map_card, render_state_page_card)
 
 STATE = {"kid": 2087, "player_count": 4865, "active_30d": 2100,
          "alliance_count": 120, "power": 9_800_000_000,
@@ -87,4 +88,92 @@ def test_alliance_view_open_player_y_vuelta():
     assert view.children[0].placeholder == "Open a player..."
     assert [o.value for o in view.children[0].options] == ["111", "222"]
     assert [b.label for b in view.children[1:]] == [
-        "S1359", "Alliances", "Power", "Furnace"]
+        "Overview", "Members", "Boards", "Activity", "Joined",
+        "Furnace", "Hive map", "S1359", "Alliances"]
+    assert [p[0] for p in ALLIANCE_MENU_PAGES] == [
+        "overview", "members", "boards", "activity", "joined",
+        "furnace", "hive"]
+
+
+def test_state_boards_selector_y_hive_map():
+    view = _StateMenuView(cog=None, ctx={"kid": 1359}, page="boards")
+    assert view.children[-1].placeholder == "Open a board"
+    assert len(view.children[-1].options) >= 20
+    rows = [
+        {"name": "Uno", "power": 1_800_000_000, "furnace": 80,
+         "x": 750, "y": 481, "shield": "off", "labyrinth": 2100},
+        {"name": "Dos", "power": 1_500_000_000, "furnace": 80,
+         "x": 752, "y": 483, "shield": "on", "labyrinth": 2000},
+        {"name": "Tres", "power": 1_200_000_000, "furnace": 79,
+         "x": None, "y": None, "shield": "unknown"}]
+    assert _hive_summary(rows) == {
+        "total": 3, "open": 1, "shielded": 1, "unknown": 1,
+        "located": 2}
+    text, page, total = _hive_list_text(1359, "HFX", "HorizonFoxes",
+                                        rows, 0, "2 halls")
+    assert (page, total) == (0, 1)
+    assert "OPEN" in text and "SHIELDED" in text and "UNKNOWN" in text
+    assert "no significa sin escudo" in text
+    png = render_hive_map_card(1359, "HFX", "HorizonFoxes", rows)
+    assert Image.open(io.BytesIO(png)).size == (1400, 1120)
+    hive_view = _AllianceMenuView(
+        cog=None,
+        actx={"kid": 1359, "tag": "HFX", "info": {},
+              "roster_sorted": [], "hive_rows": rows},
+        page="hive")
+    labels = [getattr(c, "label", None) for c in hive_view.children]
+    assert "Hive list" in labels and "1 / 1" in labels
+
+
+def test_alliance_paginas_oracle_simuladas():
+    import asyncio
+    from cogs.tka_oracle import TkaOracle
+    cog = TkaOracle.__new__(TkaOracle)
+    roster = [
+        {"fid": 100 + i, "nick_name": f"Jugador{i}",
+         "power": 1_000_000_000 - i * 10_000_000,
+         "kills": 500_000_000 - i, "furnace_level": 80 - (i % 3),
+         "alliance_rank": 4 if i < 3 else 3,
+         "labyrinth": 2000 - i}
+        for i in range(20)]
+    actx = {"kid": 1359, "tag": "HFX",
+            "info": {"name": "HorizonFoxes", "power": 20_000_000_000,
+                     "kills": 7_000_000_000, "count": 92,
+                     "leader_name": "Lider", "power_rank": 1},
+            "roster": roster, "state_ctx": {"kid": 1359},
+            "hive_rows": [
+                {"name": "Jugador0", "power": roster[0]["power"],
+                 "furnace": 80, "x": 750, "y": 481, "shield": "off"},
+                {"name": "Jugador1", "power": roster[1]["power"],
+                 "furnace": 80, "x": 752, "y": 483, "shield": "on"}],
+            "hive_structures": "2 halls · 2 traps"}
+    captured = {}
+
+    class FakeResponse:
+        async def defer(self, **kw):
+            pass
+
+    class FakeInteraction:
+        response = FakeResponse()
+
+        async def edit_original_response(self, content=None,
+                                         attachments=None, view=None):
+            captured.update(content=content, attachments=attachments,
+                            view=view)
+
+    for page in ("overview", "members", "boards", "activity",
+                 "joined", "furnace", "hive"):
+        asyncio.run(cog._alliance_show(FakeInteraction(), actx, page))
+        assert captured["attachments"], page
+        assert captured["view"].page == page, page
+        labels = [getattr(c, "label", None)
+                  for c in captured["view"].children]
+        assert "Hive map" in labels and "Open a player..." not in labels
+    assert "HorizonFoxes hive" in captured["content"]
+    asyncio.run(cog._alliance_show(
+        FakeInteraction(), actx, "members", member_page=1))
+    assert "Jugador15" in captured["content"]
+    asyncio.run(cog._alliance_show(
+        FakeInteraction(), actx, "hive", hive_mode="list"))
+    assert "Hive map" in [getattr(c, "label", None)
+                          for c in captured["view"].children]

@@ -657,9 +657,9 @@ HELP_BODY = {
     "es": (
         "Comandos de **TKA BOT** por grupo: escribe el grupo y elige. "
         "Datos públicos de Whiteout Stats, gratis.\n\n"
-        "• **/jugador** — perfil · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
-        "• **/estado** — info (con mapa) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
-        "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
+        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/estado** — info (Overview/State vs State/Boards/Alliances/Furnace/Activity/Map) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
+        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map) · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
         "• **/codigos** — códigos de regalo recientes\n"
         "• **/oso** — agregar · ver · historial\n"
@@ -674,9 +674,9 @@ HELP_BODY = {
     "en": (
         "**TKA BOT** commands by group: type the group and pick. "
         "Public Whiteout Stats data, free.\n\n"
-        "• **/jugador** — perfil · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (with map) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
-        "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
+        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map) · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
         "• **/codigos** — recent gift codes\n"
         "• **/oso** — agregar · ver · historial\n"
@@ -691,9 +691,9 @@ HELP_BODY = {
     "pl": (
         "Komendy **TKA BOT** według grup: wpisz grupę i wybierz. "
         "Publiczne dane Whiteout Stats, za darmo.\n\n"
-        "• **/jugador** — perfil · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
+        "• **/jugador** — perfil (Overview/Heroes/Standings/History/Redemptions/Map/Island) · tarjeta · equipo · poder · tablas · isla · reporte · mejorar · ubicar · nombres · comparar · simular · registro\n"
         "• **/estado** — info (z mapą) · buscar · ranking · top-jugadores · top-alianzas · top-hornos · top-islas · instalaciones · casilla · resumen · prep · svs\n"
-        "• **/alianza** — info · colmena · registrar · salir · ajustes\n"
+        "• **/alianza** — info (Overview/Members/Boards/Activity/Joined/Furnace/Hive map) · colmena · registrar · salir · ajustes\n"
         "• **/transferencias** — ventana · guia · reclutar\n"
         "• **/codigos** — ostatnie kody prezentowe\n"
         "• **/oso** — agregar · ver · historial\n"
@@ -4218,6 +4218,181 @@ def render_state_map_card(kid, facilities) -> bytes | None:
     return buf.getvalue()
 
 
+ALLIANCE_MENU_PAGES = (
+    ("overview", "Overview"), ("members", "Members"),
+    ("boards", "Boards"), ("activity", "Activity"),
+    ("joined", "Joined"), ("furnace", "Furnace"),
+    ("hive", "Hive map"),
+)
+HIVE_PAGE_SIZE = 10
+HIVE_FETCH_LIMIT = 25
+
+
+def _hive_summary(rows):
+    rows = [r for r in (rows or []) if isinstance(r, dict)]
+    return {
+        "total": len(rows),
+        "open": sum(1 for r in rows if r.get("shield") == "off"),
+        "shielded": sum(1 for r in rows if r.get("shield") == "on"),
+        "unknown": sum(1 for r in rows if r.get("shield") not in ("on", "off")),
+        "located": sum(1 for r in rows
+                       if r.get("x") is not None and r.get("y") is not None),
+    }
+
+
+def _hive_list_text(kid, tag, name, rows, page=0, structures=None):
+    """Lista hive estilo Oracle: OPEN/SHIELDED/UNKNOWN + coords.
+
+    UNKNOWN = no escaneado, nunca se presenta como sin escudo.
+    """
+    rows = list(rows or [])
+    total_pages = max(1, (len(rows) + HIVE_PAGE_SIZE - 1) // HIVE_PAGE_SIZE)
+    page = min(max(0, page), total_pages - 1)
+    c = _hive_summary(rows)
+    lines = [
+        f"**[{tag}] {name} hive** · State {kid}",
+        f"**{c['open']}** open · **{c['shielded']}** shielded · "
+        f"**{c['unknown']}** unknown · {c['located']} con coordenadas "
+        f"de {c['total']} consultados (top {HIVE_FETCH_LIMIT} por poder, "
+        "para cuidar la cuota gratis)",
+    ]
+    if structures:
+        lines.append("Structures (instalaciones del estado con esta "
+                     f"alianza como dueña): {structures}")
+    lines.append(f"Members {page * HIVE_PAGE_SIZE + 1}–"
+                 f"{min(len(rows), (page + 1) * HIVE_PAGE_SIZE)} "
+                 f"of {len(rows)} · página {page + 1}/{total_pages}")
+    icons = {"off": "🔴 OPEN", "on": "🛡️ SHIELDED"}
+    for r in rows[page * HIVE_PAGE_SIZE:(page + 1) * HIVE_PAGE_SIZE]:
+        coord = (f"({r['x']},{r['y']})"
+                 if r.get("x") is not None and r.get("y") is not None
+                 else "sin coordenadas")
+        lab = (f" · Labyrinth {_num(r['labyrinth'])}"
+               if r.get("labyrinth") is not None else "")
+        seen = (f" · seen <t:{int(r['seen_ts'])}:R>"
+                if r.get("seen_ts") else " · seen: hora no publicada")
+        lines.append(
+            f"{icons.get(r.get('shield'), '⚪ UNKNOWN')} · "
+            f"**{r.get('name') or '?'}** {_furnace(r.get('furnace'))} · "
+            f"{_power(r.get('power'))} · {coord}{lab}{seen}")
+    lines.append("UNKNOWN = ciudad no escaneada, no significa sin escudo. "
+                 "Último escaneo gratis, no en vivo.")
+    return "\n".join(lines)[:1950], page, total_pages
+
+
+def render_hive_map_card(kid, tag, name, rows) -> bytes | None:
+    """Hive map propio estilo Oracle: casitas por coordenadas reales.
+
+    Solo se dibujan miembros con x/y del último escaneo gratis.
+    Rojo=open confirmado, azul=shielded, gris=unknown (no escaneado).
+    Sin coordenadas no se inventa posición: quedan fuera y se cuentan.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    rows = [r for r in (rows or []) if isinstance(r, dict)]
+    located = [r for r in rows
+               if isinstance(r.get("x"), (int, float))
+               and isinstance(r.get("y"), (int, float))]
+    c = _hive_summary(rows)
+    W, H = 1400, 1120
+    img = Image.new("RGB", (W, H), (5, 5, 8))
+    d = _arena_bg(img, W, H)
+    d.text((56, 40), "HIVE MAP", font=_chief_card_font(28, True),
+           fill=(255, 176, 0))
+    d.text((56, 78), _fit_text(d, f"[{tag}] {name}",
+           _chief_card_font(56, True), 900),
+           font=_chief_card_font(56, True), fill="white")
+    d.text((W - 56, 52), f"State {kid}", font=_chief_card_font(34, True),
+           fill="white", anchor="ra")
+    d.text((W - 56, 98),
+           f"{c['open']} open · {c['shielded']} shielded · "
+           f"{c['unknown']} unknown",
+           font=_chief_card_font(27, True), fill=(255, 226, 196),
+           anchor="ra")
+    mx, my, ms = 56, 170, 820
+    d.rounded_rectangle([mx, my, mx + ms, my + ms], radius=18,
+                        fill=(24, 58, 34), outline=(255, 122, 0), width=4)
+    for i in range(1, 8):
+        p = mx + ms * i // 8
+        d.line([(p, my), (p, my + ms)], fill=(38, 84, 48), width=2)
+        p = my + ms * i // 8
+        d.line([(mx, p), (mx + ms, p)], fill=(38, 84, 48), width=2)
+    if located:
+        xs = [float(r["x"]) for r in located]
+        ys = [float(r["y"]) for r in located]
+        # Marco de la colmena con margen; un solo punto no rompe escala.
+        pad_x = max(8.0, (max(xs) - min(xs)) * 0.18)
+        pad_y = max(8.0, (max(ys) - min(ys)) * 0.18)
+        x0, x1 = min(xs) - pad_x, max(xs) + pad_x
+        y0, y1 = min(ys) - pad_y, max(ys) + pad_y
+        anchor_x = sorted(xs)[len(xs) // 2]
+        anchor_y = sorted(ys)[len(ys) // 2]
+        d.text((mx + 18, my + 14),
+               f"Watch anchor ({int(anchor_x)},{int(anchor_y)}) · "
+               f"{len(located)} en el marco · "
+               f"{len(rows) - len(located)} sin coordenadas",
+               font=_chief_card_font(24, True), fill=(220, 245, 220))
+        for r in located:
+            px = mx + (float(r["x"]) - x0) / max(1.0, x1 - x0) * ms
+            py = my + ms - (float(r["y"]) - y0) / max(1.0, y1 - y0) * ms
+            color = ((255, 70, 55) if r.get("shield") == "off" else
+                     (70, 170, 255) if r.get("shield") == "on" else
+                     (185, 190, 195))
+            # Casita: tejado + cuerpo, como las ciudades de Oracle.
+            d.polygon([(px - 13, py), (px, py - 15), (px + 13, py)],
+                      fill=color, outline="white")
+            d.rectangle([px - 10, py, px + 10, py + 14],
+                        fill=(245, 225, 190), outline=color, width=2)
+            d.rectangle([px - 3, py + 5, px + 3, py + 14], fill=color)
+    else:
+        d.text((mx + ms // 2, my + ms // 2 - 30),
+               "Sin coordenadas escaneadas",
+               font=_chief_card_font(42, True), fill="white", anchor="ma")
+        d.text((mx + ms // 2, my + ms // 2 + 30),
+               "No se inventan posiciones",
+               font=_chief_card_font(30, True), fill=(220, 245, 220),
+               anchor="ma")
+    lx = 930
+    d.text((lx, 190), "LEYENDA", font=_chief_card_font(28, True),
+           fill=(255, 176, 0))
+    for i, (color, label) in enumerate((
+            ((255, 70, 55), "Open confirmado"),
+            ((70, 170, 255), "Shielded"),
+            ((185, 190, 195), "Unknown / no escaneado"))):
+        y = 240 + i * 58
+        d.polygon([(lx, y + 14), (lx + 14, y), (lx + 28, y + 14)],
+                  fill=color, outline="white")
+        d.rectangle([lx + 4, y + 14, lx + 24, y + 28],
+                    fill=(245, 225, 190), outline=color, width=2)
+        d.text((lx + 42, y), label, font=_chief_card_font(25, True),
+               fill="white")
+    notes = [
+        f"Consultados: {c['total']}",
+        f"Con coordenadas: {c['located']}",
+        f"Sin coordenadas: {c['total'] - c['located']}",
+        "",
+        "Top por poder para",
+        "cuidar cuota gratis.",
+        "",
+        "Unknown no es",
+        "sin escudo.",
+        "",
+        "Último escaneo,",
+        "no en vivo.",
+    ]
+    for i, line in enumerate(notes):
+        d.text((lx, 450 + i * 42), line,
+               font=_chief_card_font(27, True), fill=(255, 226, 196))
+    _tablas_footer(d, W, H, "Hive map TKA • coordenadas gratis • sin pago")
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+
 def _comparar_tile(img, draw, x: int, y: int, size: int, piece: dict | None,
                    lang: str = "es") -> None:
     """Una casilla pequeña de equipo de gobernador para /comparar (como
@@ -6611,12 +6786,15 @@ class _StateMenuView(discord.ui.View):
 
     Overview/State vs State/Boards/Alliances/Furnace/Furnace
     history/Activity con datos gratis; sin Events/Prep/World chat
-    de pago. En Alliances: lista paginada + "Open an alliance".
+    de pago. Boards trae selector de tablero; Alliances lista
+    paginada + "Open an alliance".
     """
-    def __init__(self, cog, ctx, page="overview", alliance_page=0):
+    def __init__(self, cog, ctx, page="overview", alliance_page=0,
+                 board_key=None):
         super().__init__(timeout=900)
         self.cog, self.ctx, self.page = cog, ctx, page
         self.alliance_page = alliance_page
+        self.board_key = board_key or ctx.get("board_key") or "personal_power"
         select = discord.ui.Select(
             placeholder=dict((v, label) for v, label, _d
                              in STATE_MENU_PAGES).get(page, "Overview"),
@@ -6633,6 +6811,15 @@ class _StateMenuView(discord.ui.View):
                        else discord.ButtonStyle.secondary), row=1)
             b.callback = self._make(value)
             self.add_item(b)
+        if page == "boards":
+            keys = [k for k in _BOARD_LABELS if k in _PLAYER_BOARDS]
+            sel = discord.ui.Select(
+                placeholder="Open a board", row=2,
+                options=[discord.SelectOption(
+                    label=_BOARD_LABELS[k][:100], value=k,
+                    default=(k == self.board_key)) for k in keys[:25]])
+            sel.callback = self._on_board
+            self.add_item(sel)
         if page == "alliances":
             rows = ctx.get("alliance_full") or []
             total = max(1, (len(rows) + ALLIANCES_PAGE_SIZE - 1)
@@ -6671,6 +6858,11 @@ class _StateMenuView(discord.ui.View):
         await self.cog._estado_show(
             interaction, self, interaction.data["values"][0])
 
+    async def _on_board(self, interaction: discord.Interaction):
+        await self.cog._estado_show(
+            interaction, self, "boards",
+            board_key=interaction.data["values"][0])
+
     def _make(self, page):
         async def _cb(interaction: discord.Interaction):
             await self.cog._estado_show(interaction, self, page)
@@ -6688,15 +6880,22 @@ class _StateMenuView(discord.ui.View):
 
 
 class _AllianceMenuView(discord.ui.View):
-    """Tarjeta de alianza estilo Oracle: Open a player + vuelta.
+    """Tarjeta de alianza estilo Oracle, solo gratis.
 
-    Solo datos gratis del roster; sin Prep Rating/Snapshots/Notice
-    de pago. Botones: S<estado> y Alliances vuelven a la tarjeta de
-    estado; Power/Furnace reordenan el roster ya pedido (sin cuota).
+    Pestañas Overview/Members/Boards/Activity/Joined/Furnace/Hive
+    map + Open a player + vuelta a estado/alianzas. Sin Prep
+    Rating/Snapshots/Notice de pago (se avisa en la tarjeta).
     """
-    def __init__(self, cog, actx, sort="power"):
+    def __init__(self, cog, actx, page="overview", member_page=0,
+                 hive_mode="map"):
         super().__init__(timeout=900)
-        self.cog, self.actx, self.sort = cog, actx, sort
+        # Compatibilidad: llamadas viejas pasaban sort power/furnace.
+        if page == "power":
+            page = "overview"
+        self.cog, self.actx, self.page = cog, actx, page
+        self.sort = "furnace" if page == "furnace" else "power"
+        self.member_page = member_page
+        self.hive_mode = hive_mode
         roster = actx.get("roster_sorted") or []
         options = []
         for i, m in enumerate(roster[:25]):
@@ -6714,20 +6913,71 @@ class _AllianceMenuView(discord.ui.View):
                 placeholder="Open a player...", options=options, row=0)
             sel.callback = self._on_open_player
             self.add_item(sel)
-        buttons = ((f"S{actx['kid']}", "state"), ("Alliances", "alliances"),
-                   ("Power", "power"), ("Furnace", "furnace"))
+        tabs = (("Overview", "overview"), ("Members", "members"),
+                ("Boards", "boards"), ("Activity", "activity"),
+                ("Joined", "joined"))
+        for label, action in tabs:
+            b = discord.ui.Button(
+                label=label,
+                style=(discord.ButtonStyle.primary
+                       if action == page else discord.ButtonStyle.secondary),
+                row=1)
+            b.callback = self._make(action)
+            self.add_item(b)
+        buttons = (("Furnace", "furnace"), ("Hive map", "hive"),
+                   (f"S{actx['kid']}", "state"),
+                   ("Alliances", "alliances"))
+        if actx.get("back_player"):
+            buttons += (("← Jugador", "back_player"),)
         for label, action in buttons:
             b = discord.ui.Button(
                 label=label,
                 style=(discord.ButtonStyle.primary
-                       if action == sort else discord.ButtonStyle.secondary),
-                row=1)
+                       if action == page else discord.ButtonStyle.secondary),
+                row=2)
             b.callback = self._make(action)
             self.add_item(b)
+        if page in ("members", "hive"):
+            total_rows = (len(actx.get("hive_rows") or [])
+                          if page == "hive" else len(roster))
+            size = HIVE_PAGE_SIZE if page == "hive" else 15
+            total = max(1, (total_rows + size - 1) // size)
+            page_i = min(max(0, member_page), total - 1)
+            self.member_page = page_i
+            nav = [("«", 0), ("‹", page_i - 1),
+                   (f"{page_i + 1} / {total}", None),
+                   ("›", page_i + 1), ("»", total - 1)]
+            if page == "hive":
+                nav.append(("Hive list" if hive_mode == "map"
+                            else "Hive map", "toggle"))
+                nav = nav[:5] + [nav[5]] if False else nav
+            # Discord: máximo 5 por fila; toggle va en fila 4.
+            for label, target in nav[:5]:
+                b = discord.ui.Button(
+                    label=label, style=discord.ButtonStyle.secondary,
+                    row=3, disabled=(target is None or target == page_i
+                                     or not isinstance(target, int)
+                                     or target < 0 or target >= total))
+                if isinstance(target, int):
+                    b.callback = self._make_member_page(target)
+                self.add_item(b)
+            if page == "hive":
+                b = discord.ui.Button(
+                    label=("Hive list" if hive_mode == "map"
+                           else "Hive map"),
+                    style=discord.ButtonStyle.secondary, row=4)
+                b.callback = self._make("hive_toggle")
+                self.add_item(b)
 
     def _make(self, action):
         async def _cb(interaction: discord.Interaction):
             await self.cog._alliance_button(interaction, self, action)
+        return _cb
+
+    def _make_member_page(self, target):
+        async def _cb(interaction: discord.Interaction):
+            await self.cog._alliance_button(
+                interaction, self, f"page:{target}")
         return _cb
 
     async def _on_open_player(self, interaction: discord.Interaction):
@@ -7300,24 +7550,12 @@ class TkaOracle(commands.Cog):
                                 "power": _row.get("score"),
                                 "power_rank": _row.get("rank") or _i + 1}
                         break
-        top = sorted(roster, key=lambda m: _int0(_member_field(m, "power", "total_power", "score")), reverse=True)[:10]
-        embed = _card(
-            f"[{info.get('abbr', tag)}] {info.get('name', '')}  •  {_t(lang, 'state_label')} {estado}",
-            lang=lang,
-        )
-        _field(embed, _t(lang, "f_total_power"), _power(info.get("power")))
-        _field(embed, _t(lang, "f_members"),
-               info.get("count") or (len(roster) if roster else "—"))
-        _field(embed, _t(lang, "f_rank_power"), info.get("power_rank", "—"))
-        _field(embed, _t(lang, "f_leader"), info.get("leader_name", "—"))
-        if top:
-            lineas = [
-                f"{i + 1}. **{m.get('nick_name', '?')}** — {_power(_member_field(m, 'power', 'total_power', 'score'))} • {_furnace(m.get('furnace_level'))}"
-                for i, m in enumerate(top)
-            ]
-            embed.add_field(name=_t(lang, "f_top10"), value="\n".join(lineas), inline=False)
-        embed.set_footer(text=_t(lang, "footer_alianza"))
-        await self._send(interaction, embed)
+        info = {**info, "abbr": info.get("abbr") or tag}
+        actx = {"state_ctx": {"kid": estado, "lang": lang,
+                              "boards_cache": {}},
+                "kid": estado, "tag": tag, "info": info,
+                "roster": roster, "alliance_page": 0}
+        await self._alliance_show(interaction, actx, "overview")
 
     # -- /estado --
 
@@ -7421,7 +7659,7 @@ class TkaOracle(commands.Cog):
 
 
     async def _estado_show(self, interaction, view, page,
-                           alliance_page=0):
+                           alliance_page=0, board_key=None):
         await interaction.response.defer()
         ctx = view.ctx
         kid = ctx["kid"]
@@ -7446,11 +7684,27 @@ class TkaOracle(commands.Cog):
             name = f"estado-{kid}.png"
         else:
             if page == "boards":
-                kills, lab, mig, hero = await asyncio.gather(
-                    board("kills"), board("labyrinth"),
-                    board("migrant_score"), board("hero_total"))
+                board_key = board_key or ctx.get("board_key") or "personal_power"
+                if board_key not in _PLAYER_BOARDS:
+                    board_key = "personal_power"
+                ctx["board_key"] = board_key
+                selected, kills, lab, mig = await asyncio.gather(
+                    board(board_key, 15), board("kills"),
+                    board("labyrinth"), board("migrant_score"))
+                label = _BOARD_LABELS.get(board_key, board_key)
+                lines = [f"**State {kid} — Boards · {label}**"]
+                for i, r in enumerate(selected[:15]):
+                    if isinstance(r, dict):
+                        lines.append(
+                            f"`#{i + 1:03d}` **{r.get('nick_name') or r.get('name') or '?'}**"
+                            f" · {_power(r.get('score', r.get('power')))}")
+                if len(lines) == 1:
+                    lines.append("Sin filas gratis en este tablero.")
+                lines.append("Selector **Open a board**: todos los tableros "
+                             "gratis, sin comando separado.")
+                content = "\n".join(lines)[:1950]
                 sections = [
-                    ("Personal Power", _state_top_lines(ctx.get("player_rows"))),
+                    (label, _state_top_lines(selected)),
                     ("Kill Count", _state_top_lines(kills)),
                     ("The Labyrinth", _state_top_lines(lab)),
                     ("Transfer Score", _state_top_lines(mig))]
@@ -7540,7 +7794,8 @@ class TkaOracle(commands.Cog):
         await interaction.edit_original_response(
             content=content, attachments=[file],
             view=_StateMenuView(self, ctx, page,
-                                alliance_page=alliance_page))
+                                alliance_page=alliance_page,
+                                board_key=ctx.get("board_key")))
 
     async def _estado_open_alliance(self, interaction, view, tag):
         """Open an alliance: tarjeta de alianza en el mismo mensaje."""
@@ -7562,7 +7817,7 @@ class TkaOracle(commands.Cog):
             cache[tag] = {"state_ctx": ctx, "kid": kid, "tag": tag,
                           "info": info, "roster": roster,
                           "alliance_page": view.alliance_page}
-        await self._alliance_show(interaction, cache[tag], "power")
+        await self._alliance_show(interaction, cache[tag], "overview")
 
     def _alliance_sorted(self, actx, sort):
         roster = list(actx.get("roster") or [])
@@ -7574,56 +7829,353 @@ class TkaOracle(commands.Cog):
                 m, "power", "total_power", "score")), reverse=True)
         return roster
 
-    async def _alliance_show(self, interaction, actx, sort="power"):
+    async def _ensure_state_ctx(self, actx):
+        """Completa state_ctx si se llegó directo por /alianza o perfil."""
+        ctx = actx.setdefault("state_ctx", {"kid": actx["kid"],
+                                            "boards_cache": {}})
+        if ctx.get("state"):
+            return ctx
+        kid = actx["kid"]
+        status, data = await self._get(f"/states/{kid}")
+        if status != 200 or not isinstance(data, dict):
+            return None
+        state = data.get("state") if isinstance(data.get("state"), dict) else data
+        (ap_st, ap), (pp_st, pp), (h_st, hist), (f_st, fac) = \
+            await asyncio.gather(
+                self._get(f"/states/{kid}/ranks",
+                          {"board": "alliance_power", "limit": 10}),
+                self._get(f"/states/{kid}/ranks",
+                          {"board": "personal_power", "limit": 10}),
+                self._get(f"/states/{kid}/svs/history"),
+                self._get(f"/states/{kid}/facilities"))
+        ctx.update({
+            "kid": kid, "state": state,
+            "lang": ctx.get("lang", "es"),
+            "alliance_rows": _rows_from(ap) if ap_st == 200 else [],
+            "player_rows": _rows_from(pp) if pp_st == 200 else [],
+            "king": _latest_king(hist) if h_st == 200 else {},
+            "facilities": ((fac.get("facilities") or [])
+                           if f_st == 200 and isinstance(fac, dict) else []),
+            "history": hist if h_st == 200 else None,
+        })
+        ctx.setdefault("boards_cache", {})
+        return ctx
+
+    async def _alliance_hive_rows(self, actx):
+        """Coords/escudo top 25, cacheado en la tarjeta (cuota gratis)."""
+        if actx.get("hive_rows") is not None:
+            return actx["hive_rows"]
+        roster = self._alliance_sorted(actx, "power")[:HIVE_FETCH_LIMIT]
+
+        async def one(member):
+            fid = _member_field(member, "fid", "id", "chief_id")
+            player = member.get("player") if isinstance(
+                member.get("player"), dict) else member
+            row = {
+                "fid": fid,
+                "name": _member_field(member, "nick_name", "name") or "?",
+                "power": _member_field(member, "power", "total_power",
+                                       "score"),
+                "furnace": _member_field(member, "furnace_level", "furnace"),
+                "x": _member_field(member, "x"),
+                "y": _member_field(member, "y"),
+                "shield": _shield_state(player)[0],
+                "labyrinth": _member_field(member, "labyrinth",
+                                           "labyrinth_score"),
+                "seen_ts": None,
+            }
+            if fid and (row["x"] is None or row["y"] is None
+                        or row["shield"] == "unknown"):
+                st, data = await self._get(f"/players/{fid}",
+                                           {"include": "base"})
+                if st == 200 and isinstance(data, dict):
+                    p = _player_from(data)
+                    row["x"] = p.get("x", row["x"])
+                    row["y"] = p.get("y", row["y"])
+                    row["shield"] = _shield_state(p)[0]
+                    row["furnace"] = p.get("furnace_level", row["furnace"])
+                    row["power"] = p.get("power", row["power"])
+                    row["labyrinth"] = _labyrinth_score(p, data)
+                    stamp = _data_timestamp(data, p)
+                    row["seen_ts"] = (int(stamp.timestamp())
+                                      if stamp else None)
+            return row
+
+        rows = await asyncio.gather(*(one(m) for m in roster))
+        actx["hive_rows"] = list(rows)
+        # Estructuras: instalaciones gratis cuyo dueño es esta alianza.
+        ctx = await self._ensure_state_ctx(actx)
+        facs = []
+        if ctx:
+            for f in ctx.get("facilities") or []:
+                owner = f.get("owner") or {}
+                abbr = owner.get("abbr") if isinstance(owner, dict) else None
+                if abbr == actx["tag"]:
+                    facs.append(f)
+        if facs:
+            kinds = {}
+            for f in facs:
+                kind = str(f.get("name") or f.get("type") or "instalación")
+                kinds[kind] = kinds.get(kind, 0) + 1
+            actx["hive_structures"] = " · ".join(
+                f"{count} {kind}" for kind, count in
+                sorted(kinds.items(), key=lambda kv: -kv[1])[:6])
+        else:
+            actx["hive_structures"] = (
+                "ninguna instalación del estado figura con esta alianza "
+                "como dueña en el dato gratis")
+        return actx["hive_rows"]
+
+    async def _alliance_show(self, interaction, actx, page="overview",
+                             member_page=0, hive_mode="map"):
+        if page == "power":
+            page = "overview"
         info, kid, tag = actx["info"], actx["kid"], actx["tag"]
+        sort = "furnace" if page == "furnace" else "power"
         roster = self._alliance_sorted(actx, sort)
         actx["roster_sorted"] = roster
         total_power = _int0(info.get("power")) or sum(
             _int0(_member_field(m, "power", "total_power", "score"))
             for m in roster)
-        top = []
-        for i, m in enumerate(roster[:6]):
-            power = _member_field(m, "power", "total_power", "score")
-            share = (f" · {_int0(power) * 100 / total_power:.2f}%"
-                     if total_power else "")
-            top.append((i + 1,
-                        str(_member_field(m, "nick_name", "name") or "?"),
-                        f"{_power(power)}{share}"))
-        sections = [
-            ("Top members", top),
-            ("Alliance", [
-                f"Poder: {_power(info.get('power'))}",
-                f"Kills: {_power(info.get('kills'))}",
-                f"Miembros: {_num(info.get('count', info.get('members')))}"
-                f" · Roster escaneado: {len(roster)}",
-                f"Líder: {info.get('leader_name') or '—'}",
-                f"Rank poder: #{_num(info.get('power_rank', info.get('rank')))}",
-                "Prep/Snapshots/Notice: pago, no se inventan."])]
-        png = await asyncio.to_thread(
-            render_state_page_card, kid,
-            f"[{tag}] {info.get('name', '')}"[:48], sections)
+        name = info.get("name", "")
+        content = (f"**[{tag}] {name}** • State {kid} "
+                   "• Whiteout Stats gratis")
+        png = None
+        filename = f"alianza-{page}-{tag}-{kid}.png"
+
+        def top_rows(key, *fields, limit=6, fmt=_power):
+            ranked = sorted(
+                roster,
+                key=lambda m: _int0(_member_field(m, *fields)),
+                reverse=True)
+            return [(i + 1,
+                     str(_member_field(m, "nick_name", "name") or "?"),
+                     fmt(_member_field(m, *fields)))
+                    for i, m in enumerate(ranked[:limit])
+                    if _member_field(m, *fields) is not None]
+
+        if page == "hive":
+            rows = await self._alliance_hive_rows(actx)
+            content, member_page, _total = _hive_list_text(
+                kid, tag, name, rows, member_page,
+                actx.get("hive_structures"))
+            if hive_mode == "map":
+                png = await asyncio.to_thread(
+                    render_hive_map_card, kid, tag, name, rows)
+                filename = f"hive-map-{tag}-{kid}.png"
+            else:
+                sections = [
+                    ("Hive", [
+                        f"Open: {_hive_summary(rows)['open']}",
+                        f"Shielded: {_hive_summary(rows)['shielded']}",
+                        f"Unknown: {_hive_summary(rows)['unknown']}",
+                        f"Con coordenadas: {_hive_summary(rows)['located']}",
+                        "Unknown no es sin escudo."]),
+                    ("Top members", top_rows(
+                        "power", "power", "total_power", "score"))]
+                png = await asyncio.to_thread(
+                    render_state_page_card, kid,
+                    f"[{tag}] {name} hive"[:48], sections)
+        elif page == "members":
+            total_pages = max(1, (len(roster) + 14) // 15)
+            member_page = min(max(0, member_page), total_pages - 1)
+            chunk = roster[member_page * 15:(member_page + 1) * 15]
+            lines = [f"**[{tag}] {name} — Members** · State {kid}"]
+            for i, m in enumerate(chunk, member_page * 15 + 1):
+                rank = _member_field(m, "alliance_rank", "rank", "role")
+                rank_txt = (f"R{rank} · " if str(rank).isdigit()
+                            else f"{rank} · " if rank else "")
+                lines.append(
+                    f"`#{i:03d}` {rank_txt}**"
+                    f"{_member_field(m, 'nick_name', 'name') or '?'}** · "
+                    f"{_power(_member_field(m, 'power', 'total_power', 'score'))}"
+                    f" · {_furnace(_member_field(m, 'furnace_level', 'furnace'))}")
+            if not chunk:
+                lines.append("Roster no escaneado todavía en la API gratis.")
+            lines.append(f"Página {member_page + 1}/{total_pages} · "
+                         "Open a player... para abrir uno")
+            content = chr(10).join(lines)[:1950]
+            sections = [("Members · Power", top_rows(
+                            "power", "power", "total_power", "score")),
+                        ("Members · Furnace", top_rows(
+                            "furnace", "furnace_level", "furnace",
+                            fmt=_furnace))]
+            png = await asyncio.to_thread(
+                render_state_page_card, kid,
+                f"[{tag}] {name} Members"[:48], sections)
+        else:
+            if page == "boards":
+                sections = [
+                    ("Power", top_rows("power", "power", "total_power",
+                                       "score")),
+                    ("Kills", top_rows("kills", "kills", "kill_count")),
+                    ("Labyrinth", top_rows(
+                        "labyrinth", "labyrinth", "labyrinth_score",
+                        fmt=_num)),
+                    ("Furnace", top_rows(
+                        "furnace", "furnace_level", "furnace",
+                        fmt=_furnace))]
+                title = f"[{tag}] {name} Boards"
+            elif page == "activity":
+                furnaces = {}
+                ranks = {}
+                shields = {"on": 0, "off": 0, "unknown": 0}
+                for m in roster:
+                    f = _furnace(_member_field(m, "furnace_level",
+                                               "furnace"))
+                    furnaces[f] = furnaces.get(f, 0) + 1
+                    r = _member_field(m, "alliance_rank", "rank", "role")
+                    if r is not None:
+                        label = f"R{r}" if str(r).isdigit() else str(r)
+                        ranks[label] = ranks.get(label, 0) + 1
+                    player = (m.get("player") if isinstance(
+                        m.get("player"), dict) else m)
+                    shields[_shield_state(player)[0]] += 1
+                top5 = sum(_int0(_member_field(
+                    m, "power", "total_power", "score"))
+                    for m in roster[:5])
+                sections = [
+                    ("Activity (roster gratis)", [
+                        f"Roster escaneado: {len(roster)}",
+                        f"Miembros: {_num(info.get('count', info.get('members')))}",
+                        f"Top 5 concentra: "
+                        f"{top5 * 100 / total_power:.1f}% del poder"
+                        if total_power else "Top 5 concentra: —",
+                        f"Escudos en roster: {shields['on']} on · "
+                        f"{shields['off']} off · {shields['unknown']} unknown",
+                        "Actividad diaria: no la da la API gratis."]),
+                    ("Furnace / Ranks", [
+                        "Hornos: " + (" · ".join(
+                            f"{k}: {v}" for k, v in sorted(
+                                furnaces.items(),
+                                key=lambda kv: -kv[1])[:5]) or "—"),
+                        "Rangos: " + (" · ".join(
+                            f"{k}: {v}" for k, v in sorted(
+                                ranks.items())) or "—"),
+                        f"Líder: {info.get('leader_name') or '—'}"])]
+                title = f"[{tag}] {name} Activity"
+            elif page == "joined":
+                dated = []
+                for m in roster:
+                    joined = _member_field(
+                        m, "joined_at", "join_date", "joined", "created_at")
+                    if joined:
+                        dated.append((str(joined), m))
+                dated.sort(reverse=True)
+                lines = [
+                    f"{joined[:10]} · "
+                    f"{_member_field(m, 'nick_name', 'name') or '?'}"
+                    for joined, m in dated[:8]]
+                if not lines:
+                    lines = ["La API gratis no publica fecha de ingreso",
+                             "del roster de esta alianza.",
+                             "No se inventa antigüedad.",
+                             f"Roster escaneado: {len(roster)}",
+                             f"Líder: {info.get('leader_name') or '—'}"]
+                sections = [("Joined", lines),
+                            ("Alliance", [
+                                f"Miembros: {_num(info.get('count', info.get('members')))}",
+                                f"Poder: {_power(info.get('power'))}",
+                                f"Kills: {_power(info.get('kills'))}"])]
+                title = f"[{tag}] {name} Joined"
+            elif page == "furnace":
+                furnaces = {}
+                for m in roster:
+                    f = _furnace(_member_field(m, "furnace_level",
+                                               "furnace"))
+                    furnaces[f] = furnaces.get(f, 0) + 1
+                sections = [
+                    ("Top Furnace", top_rows(
+                        "furnace", "furnace_level", "furnace",
+                        fmt=_furnace)),
+                    ("Distribution", [
+                        f"{k}: {v}" for k, v in sorted(
+                            furnaces.items(),
+                            key=lambda kv: -kv[1])[:8]] or ["Sin datos"])]
+                title = f"[{tag}] {name} Furnace"
+            else:  # overview
+                top = []
+                for i, m in enumerate(roster[:6]):
+                    power = _member_field(m, "power", "total_power",
+                                          "score")
+                    share = (f" · {_int0(power) * 100 / total_power:.2f}%"
+                             if total_power else "")
+                    top.append((i + 1,
+                                str(_member_field(m, "nick_name", "name")
+                                    or "?"),
+                                f"{_power(power)}{share}"))
+                sections = [
+                    ("Top members", top),
+                    ("Alliance", [
+                        f"Poder: {_power(info.get('power'))}",
+                        f"Kills: {_power(info.get('kills'))}",
+                        f"Miembros: {_num(info.get('count', info.get('members')))}"
+                        f" · Roster escaneado: {len(roster)}",
+                        f"Líder: {info.get('leader_name') or '—'}",
+                        f"Rank poder: #{_num(info.get('power_rank', info.get('rank')))}",
+                        "Prep/Snapshots/Notice: pago, no se inventan."])]
+                title = f"[{tag}] {name}"
+            png = await asyncio.to_thread(
+                render_state_page_card, kid, title[:48], sections)
         if not png:
             await interaction.followup.send(
-                "No se pudo dibujar la alianza; la lista sigue válida.",
-                ephemeral=True)
+                "No se pudo dibujar la alianza; la tarjeta anterior "
+                "sigue válida.", ephemeral=True)
             return
         import io
         await interaction.edit_original_response(
-            content=(f"**[{tag}] {info.get('name', '')}** • State {kid} "
-                     "• Whiteout Stats gratis"),
-            attachments=[discord.File(io.BytesIO(png),
-                                      filename=f"alianza-{tag}-{kid}.png")],
-            view=_AllianceMenuView(self, actx, sort))
+            content=content,
+            attachments=[discord.File(io.BytesIO(png), filename=filename)],
+            view=_AllianceMenuView(self, actx, page,
+                                   member_page=member_page,
+                                   hive_mode=hive_mode))
 
     async def _alliance_button(self, interaction, view, action):
         actx = view.actx
-        if action in ("power", "furnace"):
+        if action.startswith("page:"):
+            await interaction.response.defer()
+            await self._alliance_show(
+                interaction, actx, view.page,
+                member_page=int(action.split(":", 1)[1]),
+                hive_mode=view.hive_mode)
+            return
+        if action == "hive_toggle":
+            await interaction.response.defer()
+            await self._alliance_show(
+                interaction, actx, "hive",
+                member_page=view.member_page,
+                hive_mode=("list" if view.hive_mode == "map" else "map"))
+            return
+        if action in ("overview", "members", "boards", "activity",
+                      "joined", "furnace", "hive"):
             await interaction.response.defer()
             await self._alliance_show(interaction, actx, action)
             return
+        if action == "back_player" and actx.get("back_player"):
+            await interaction.response.defer()
+            ctx = actx["back_player"]
+            png = await self._perfil_page_png(ctx, "overview")
+            if not png:
+                await interaction.followup.send(
+                    "No se pudo volver al jugador.", ephemeral=True)
+                return
+            import io
+            await interaction.edit_original_response(
+                content=self._perfil_caption(ctx),
+                attachments=[discord.File(
+                    io.BytesIO(png),
+                    filename=f"perfil-overview-{ctx['fid']}.png")],
+                view=_PlayerMenuView(self, ctx, "overview"))
+            return
         # Volver a la tarjeta de estado (misma página de alianzas).
+        ctx = await self._ensure_state_ctx(actx)
+        if not ctx:
+            await interaction.response.send_message(
+                "No pude leer ese estado ahora (API gratis).",
+                ephemeral=True)
+            return
         state_view = _StateMenuView(
-            self, actx["state_ctx"], "alliances",
+            self, ctx, "alliances",
             alliance_page=actx.get("alliance_page", 0))
         await self._estado_show(
             interaction, state_view,
@@ -7676,7 +8228,7 @@ class TkaOracle(commands.Cog):
     async def _player_back(self, interaction, view):
         await interaction.response.defer()
         await self._alliance_show(
-            interaction, view.ctx["back_alliance"], "power")
+            interaction, view.ctx["back_alliance"], "overview")
 
     # -- /prep (SvS) --
 
@@ -8548,61 +9100,62 @@ class TkaOracle(commands.Cog):
             attachments=[file], view=new_view)
 
     async def _perfil_button(self, interaction, view, action):
-        """Botones Oracle: S<estado> / [TAG] Alliance / mapa / isla."""
+        """Botones Oracle: S<estado> / [TAG] Alliance / mapa / isla.
+
+        Navegan de verdad en el mismo mensaje a la tarjeta completa
+        de estado/alianza (no embed efímero pobre), con vuelta.
+        """
         ctx = view.ctx
         p = ctx["player"]
         if action in ("map", "island"):
             await self._perfil_show(interaction, view, action)
             return
-        if action == "state" and ctx.get("back_alliance"):
-            actx = ctx["back_alliance"]
-            state_view = _StateMenuView(
-                self, actx["state_ctx"], "overview")
-            await self._estado_show(interaction, state_view, "overview")
-            return
-        if action == "alliance" and ctx.get("back_alliance"):
-            await interaction.response.defer()
-            await self._alliance_show(
-                interaction, ctx["back_alliance"], "power")
-            return
-        await interaction.response.defer(ephemeral=True)
         if action == "state":
-            status, data = await self._get(f"/states/{p.get('kid')}")
-            st = (data.get("state") if isinstance(data, dict) else None) or {}
-            if status != 200 or not st:
-                await interaction.followup.send(
+            actx = ctx.get("back_alliance") or {
+                "kid": p.get("kid"),
+                "state_ctx": {"kid": p.get("kid"),
+                              "lang": ctx.get("lang", "es"),
+                              "boards_cache": {}}}
+            state_ctx = await self._ensure_state_ctx(actx)
+            if not state_ctx:
+                await interaction.response.send_message(
                     "No pude leer ese estado ahora (API gratis).",
                     ephemeral=True)
                 return
-            embed = _card(f"Estado {p.get('kid')}")
-            _field(embed, "Jugadores", _num(st.get("player_count")))
-            _field(embed, "Alianzas", _num(st.get("alliance_count")))
-            _field(embed, "Poder", _power(st.get("power")))
-            _field(embed, "Activos 30d", _num(st.get("active_30d")))
-            embed.color = 0xFF7A00
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            if ctx.get("back_alliance"):
+                ctx["back_alliance"]["state_ctx"] = state_ctx
+            state_view = _StateMenuView(self, state_ctx, "overview")
+            await self._estado_show(interaction, state_view, "overview")
+            return
+        # alliance
+        if ctx.get("back_alliance"):
+            await interaction.response.defer()
+            await self._alliance_show(
+                interaction, ctx["back_alliance"], "overview")
             return
         alliance = _alliance_dict(p)
         tag = alliance.get("abbr")
         if not tag:
-            await interaction.followup.send(
+            await interaction.response.send_message(
                 "Sin alianza escaneada para este jugador.", ephemeral=True)
             return
-        status, data = await self._get(
-            f"/alliances/{p.get('kid')}/{tag}", {"include": "info"})
-        al = (data.get("alliance") if isinstance(data, dict) else None) or {}
-        if status != 200 or not al:
+        await interaction.response.defer()
+        status, data = await self._get_alliance(p.get("kid"), tag)
+        if status != 200 or not isinstance(data, dict):
             await interaction.followup.send(
                 "No pude leer esa alianza ahora (API gratis).",
                 ephemeral=True)
             return
-        embed = _card(f"[{al.get('abbr', tag)}] {al.get('name', '')}")
-        _field(embed, "Poder", _power(al.get("power")))
-        _field(embed, "Miembros", _num(al.get("count")))
-        _field(embed, "Líder", al.get("leader_name") or "—")
-        _field(embed, "Rank poder", al.get("power_rank") or "—")
-        embed.color = 0xFF7A00
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        info, roster = _alliance_parts(data)
+        actx = {"state_ctx": {"kid": p.get("kid"),
+                              "lang": ctx.get("lang", "es"),
+                              "boards_cache": {}},
+                "kid": p.get("kid"), "tag": tag,
+                "info": {**info, "abbr": info.get("abbr") or tag},
+                "roster": roster, "alliance_page": 0,
+                "back_player": ctx}
+        ctx["back_alliance"] = actx
+        await self._alliance_show(interaction, actx, "overview")
 
     async def _perfil_refresh(self, interaction, view):
         ctx = view.ctx

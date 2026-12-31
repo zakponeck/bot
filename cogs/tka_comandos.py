@@ -31,9 +31,9 @@ from discord.ext import commands
 logger = logging.getLogger("bot.tka_comandos")
 
 GRUPOS = {
-    "jugador": "Jugador: perfil (con héroes), equipo, poder, tablas, simular y ubicación.",
-    "estado": "Estado: info, tops, instalaciones, prep y SvS.",
-    "alianza": "Alianza: info, colmena, registro y ajustes.",
+    "jugador": "Jugador: perfil con menús Oracle, tarjeta, equipo, poder, tablas y simular.",
+    "estado": "Estado: tarjeta Oracle, tops, instalaciones, prep y SvS.",
+    "alianza": "Alianza: tarjeta Oracle con hive map, colmena, registro y ajustes.",
     "transferencias": "Transferencias: ventana, guía y reclutamiento.",
     "oso": "Oso (bear trap): daño agregado, ver e historial.",
     "ministro": "Ministro: apartar, lista y archivos de citas.",
@@ -72,7 +72,7 @@ MAPA = {
                 "Simulador de batalla con el último escaneo de Whiteout Stats (estimación)."),
     # --- /estado ---
     "estado": ("estado", "info",
-               "Info y mapa del estado: jugadores, alianzas, poder y tops."),
+               "Tarjeta Oracle: Overview, SvS, Boards, Alliances, Furnace, Activity y mapa."),
     "buscar-estados": ("estado", "buscar",
                        "Busca estados por rango de poder o actividad."),
     "top-estados": ("estado", "ranking",
@@ -97,7 +97,7 @@ MAPA = {
                       "Historial SvS gratis: prep, castillo, rivales y rey."),
     # --- /alianza ---
     "alianza": ("alianza", "info",
-                "Tarjeta de alianza: poder, miembros, líder y top 10."),
+                "Tarjeta Oracle: Overview, Members, Boards, Activity, Joined, Furnace y Hive map."),
     "hive": ("alianza", "colmena",
              "Colmena: miembros con coordenadas y escudo."),
     "register": ("alianza", "registrar",
@@ -227,7 +227,8 @@ def organizar_arbol(tree):
         if viejo in sueltos:
             descartados += 1  # sacado arriba y no movido a grupo
             continue
-        if tree.get_command(viejo) is not None:
+        cmd = tree.get_command(viejo)
+        if cmd is not None and not isinstance(cmd, app_commands.Group):
             tree.remove_command(viejo)
             descartados += 1
         for grupo in list(tree.get_commands()):
