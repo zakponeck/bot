@@ -304,19 +304,24 @@ class TkaOracleExtra(commands.Cog):
             f"{(near.get('buff') or {}).get('name','—')}\n\n"
             "La API gratis no dice que jugador ocupa una casilla exacta."))
 
-    @app_commands.command(name="transferencias", description="Transferencias gratis: guia, top migrant, reclutamiento local.")
+    @app_commands.command(name="transferencias", description="Transferencias gratis: reales in/out, meses, grupo, guia, top migrant y reclutamiento.")
     @app_commands.choices(opcion=[
         app_commands.Choice(name="Guia", value="guide"),
         app_commands.Choice(name="Top migrant del estado", value="leading"),
         app_commands.Choice(name="Reclutamiento local", value="recruiting"),
-        app_commands.Choice(name="Pases (honesto)", value="passes")])
+        app_commands.Choice(name="Pases (honesto)", value="passes"),
+        app_commands.Choice(name="Entraron (real)", value="in"),
+        app_commands.Choice(name="Salieron (real)", value="out"),
+        app_commands.Choice(name="Meses", value="months"),
+        app_commands.Choice(name="Grupo completo", value="group")])
     async def transferencias(self, interaction: discord.Interaction,
-                             opcion: str = "guide", estado: int = 2087):
+                             opcion: str = "guide", estado: int = 2087, mes: str = "latest"):
         await interaction.response.defer(thinking=True)
         if opcion == "guide":
-            text = ("La API gratis no publica ventana/grupos/Leading-Ordinary "
-                    "ni pases. TKA muestra el top migrant real y reclutamiento "
-                    "local; no inventa calendario ni prediccion oficial.")
+            text = ("Desde el update Whiteout Stats 30 dic, la API gratis si da "
+                    "transfers reales in/out, meses y grupo. Leading/Ordinary y "
+                    "pases siguen sin venir gratis; no inventa calendario ni "
+                    "prediccion oficial. Usa Entraron/Salieron/Meses/Grupo.")
             await interaction.followup.send(embed=_card("Transferencias — guia", text))
             return
         if opcion == "passes":
@@ -336,6 +341,36 @@ class TkaOracleExtra(commands.Cog):
             await interaction.followup.send(embed=_card(
                 "Reclutamiento local",
                 "\n".join(lines) or "Sin anuncios. Publica con /reclutar."))
+            return
+        if opcion in ("in", "out", "months", "group"):
+            if opcion == "months":
+                _s, data = await self._get(interaction, f"/states/{estado}/transfers", {"max_age": 86400})
+                if data is None: return
+                rows = data.get("transfers") or []
+                lines=[]
+                for r in rows[:15]:
+                    if isinstance(r,dict):
+                        t=r.get("totals") or {};g=r.get("group") or {}
+                        lines.append(f"**{r.get('name') or r.get('month')}** ({r.get('month')}) · in {t.get('in','—')} / out {t.get('out','—')} · neto {t.get('net','—')} · grupo {g.get('group','—')}")
+                await interaction.followup.send(embed=_card(f"Transfers meses — Estado {estado}", "\n".join(lines) or "Sin meses registrados."))
+                return
+            _s, data = await self._get(interaction, f"/states/{estado}/transfers/{mes}", {"max_age": 3600})
+            if data is None: return
+            totals=data.get("totals") or {};group=data.get("group") or {}
+            if opcion == "group":
+                if not group.get("group"):
+                    await interaction.followup.send(embed=_card("Grupo de transferencia", "La API no conoce el grupo de ese mes/estado."));return
+                month=data.get("month") or mes
+                _s, gdata = await self._get(interaction, f"/transfers/{month}/groups/{group['group']}", {"max_age": 3600})
+                if gdata is None: return
+                rows=(gdata.get("in") or [])+(gdata.get("out") or []) or gdata.get("transfers") or gdata.get("players") or []
+                rows=sorted([r for r in rows if isinstance(r,dict)],key=lambda r:r.get("power") or 0,reverse=True)
+                lines=[f"**{r.get('nick_name') or '?'}** · {_power(r.get('power'))} · S{r.get('from_state','—')}→S{r.get('to_state','—')}" for r in rows[:20]]
+                await interaction.followup.send(embed=_card(f"Grupo {group['group']} — {month}", "\n".join(lines) or "Sin movimientos en el grupo."));return
+            rows=[r for r in (data.get(opcion) or []) if isinstance(r,dict)]
+            lines=[f"**{r.get('nick_name') or '?'}** · {_power(r.get('power'))} · horno {r.get('furnace_level','—')} · S{r.get('from_state','—')}→S{r.get('to_state','—')}" for r in rows[:20]]
+            title="Entraron" if opcion=="in" else "Salieron"
+            await interaction.followup.send(embed=_card(f"{title} — Estado {estado} {data.get('month') or mes}", f"In {totals.get('in','—')} ({_power(totals.get('power_in'))}) · Out {totals.get('out','—')} ({_power(totals.get('power_out'))}) · Neto {totals.get('net','—')}\n"+"\n".join(lines)+"\n\nSolo lo ya detectado; no fuerza escaneo completo."))
             return
         _s, data = await self._get(
             interaction, f"/states/{estado}/ranks",

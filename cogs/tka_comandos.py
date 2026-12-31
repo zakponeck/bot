@@ -67,7 +67,7 @@ MAPA = {
     "namewatch": ("jugador", "nombres",
                   "Historial de cambios de nombre del jugador."),
     "comparar": ("jugador", "comparar",
-                 "Compara dos jugadores lado a lado, con ventaja estimada."),
+                 "Compara 2 a 4 jugadores lado a lado, con ventaja estimada."),
     "simular": ("jugador", "simular",
                 "Simulador de batalla con el último escaneo de Whiteout Stats (estimación)."),
     # --- /estado ---
@@ -93,6 +93,8 @@ MAPA = {
               "Resumen del estado 2087 y de la base del bot."),
     "prep": ("estado", "prep",
              "Prep SvS: puntos de preparación del estado."),
+    "estado-comparar": ("estado", "comparar",
+                      "Compara 2 a 4 estados, con poder sin tropas."),
     "svs-historial": ("estado", "svs",
                       "Historial SvS gratis: prep, castillo, rivales y rey."),
     # --- /alianza ---

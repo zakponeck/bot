@@ -23,9 +23,9 @@ PLAYER = {
 def test_menu_pages_oracle_sin_pago():
     values = [v for v, _l, _d in PLAYER_MENU_PAGES]
     assert values == ["overview", "heroes", "standings", "history",
-                      "redemptions"]
-    # Nada de pago: ni Events (Oracle+) ni Crowns ni Prep Rating.
-    assert not {"events", "crowns", "prep"} & set(values)
+                      "redemptions", "events"]
+    # Event Scores ya es gratis para toda llave (30 dic); Crowns/Prep no.
+    assert not {"crowns", "prep"} & set(values)
 
 
 def test_menu_view_select_y_default():

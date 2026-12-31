@@ -38,11 +38,13 @@ def test_state_menu_botones():
     view = _StateMenuView(cog=None, ctx={"kid": 2087}, page="map")
     assert [o.label for o in view.children[0].options] == [
         "Overview", "State vs State", "Boards", "Alliances", "Furnace",
-        "Furnace history", "Activity"]
+        "Furnace history", "Activity", "Eventos", "Gobierno",
+        "Transfers", "Instalaciones"]
     assert [b.label for b in view.children[1:]] == ["State info", "State map"]
     assert [p[0] for p in STATE_MENU_PAGES] == [
         "overview", "svs", "boards", "alliances", "furnace",
-        "furnace_history", "activity"]
+        "furnace_history", "activity", "events", "government",
+        "transfers", "facilities"]
 
 
 def test_state_page_card_png():
@@ -89,10 +91,10 @@ def test_alliance_view_open_player_y_vuelta():
     assert [o.value for o in view.children[0].options] == ["111", "222"]
     assert [b.label for b in view.children[1:]] == [
         "Overview", "Members", "Boards", "Activity", "Joined",
-        "Furnace", "Hive map", "S1359", "Alliances"]
+        "Furnace", "Hive map", "S1359", "Alliances", "Eventos"]
     assert [p[0] for p in ALLIANCE_MENU_PAGES] == [
         "overview", "members", "boards", "activity", "joined",
-        "furnace", "hive"]
+        "furnace", "hive", "events"]
 
 
 def test_state_boards_selector_y_hive_map():

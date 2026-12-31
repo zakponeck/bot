@@ -3619,6 +3619,7 @@ PLAYER_MENU_PAGES = (
     ("standings", "Standings", "Rankings del estado, tabla por tabla"),
     ("history", "History", "Progresión con snapshots propios"),
     ("redemptions", "Redemptions", "Canjes de códigos en TKA BOT"),
+    ("events", "Eventos", "Event Scores gratis: Officer, Armament, Brothers, King"),
 )
 
 
@@ -4084,6 +4085,10 @@ STATE_MENU_PAGES = (
     ("furnace", "Furnace", "Top horno del estado"),
     ("furnace_history", "Furnace history", "Historial SvS/rey gratis"),
     ("activity", "Activity", "Actividad 7/14/30 días"),
+    ("events", "Eventos", "Event Scores gratis por estado"),
+    ("government", "Gobierno", "Presidente, ministros y castigos reales"),
+    ("transfers", "Transfers", "Entraron/salieron reales, meses y grupo"),
+    ("facilities", "Instalaciones", "Filtros: vulnerables, nivel, dueño y timers"),
 )
 
 def render_state_page_card(kid, title, sections, note="Whiteout Stats gratis"):
@@ -4222,10 +4227,70 @@ ALLIANCE_MENU_PAGES = (
     ("overview", "Overview"), ("members", "Members"),
     ("boards", "Boards"), ("activity", "Activity"),
     ("joined", "Joined"), ("furnace", "Furnace"),
-    ("hive", "Hive map"),
+    ("hive", "Hive map"), ("events", "Eventos"),
 )
 HIVE_PAGE_SIZE = 10
 HIVE_FETCH_LIMIT = 25
+
+EVENT_NAMES = {
+    "officer_project": "Officer Project",
+    "armament_competition": "Armament Competition",
+    "brothers_in_arms": "Brothers in Arms",
+    "king_of_icefield": "King of Icefield",
+}
+
+def _event_rows(data):
+    if isinstance(data, dict):
+        for k in ("events", "event_scores", "results", "items", "rows"):
+            if isinstance(data.get(k), list):
+                return [r for r in data[k] if isinstance(r, dict)]
+    return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+def _event_label(row):
+    slug = row.get("slug") or row.get("event") or ""
+    return str(row.get("title") or row.get("name") or EVENT_NAMES.get(slug, slug) or "Evento")
+
+def _event_board_rows(data, board="overall"):
+    boards = data.get("boards") if isinstance(data, dict) else None
+    if isinstance(boards, list):
+        chosen = next((b for b in boards if isinstance(b, dict) and b.get("key") == board), None) or (boards[0] if boards else {})
+        return [r for r in (chosen.get("rows") or []) if isinstance(r, dict)], chosen
+    if isinstance(boards, dict):
+        chosen = boards.get(board) or next(iter(boards.values()), {})
+        rows = chosen.get("rows") if isinstance(chosen, dict) else chosen
+        return [r for r in (rows or []) if isinstance(r, dict)], chosen if isinstance(chosen, dict) else {}
+    return _event_rows(data), {}
+
+def _event_player_line(row):
+    cur = row.get("current") if isinstance(row.get("current"), dict) else {}
+    name = cur.get("nick_name") or row.get("nick_name") or row.get("name") or "?"
+    tag = cur.get("alliance_abbr") or row.get("alliance_abbr")
+    return f"[{tag}] {name}" if tag else str(name)
+
+def _appointment_rows(data):
+    if not isinstance(data, dict): return []
+    rows=[]
+    if isinstance(data.get("president"), dict): rows.append(("Presidente", data["president"]))
+    for key,label in (("ministers","Ministro"),("punishments","Castigo")):
+        for seat in data.get(key) or []:
+            if isinstance(seat, dict): rows.append((label, seat))
+    return rows
+
+def _transfer_rows(data, direction):
+    rows = data.get(direction) if isinstance(data, dict) else None
+    return [r for r in (rows or []) if isinstance(r, dict)]
+
+def _state_no_troop_power(state):
+    try: return max(0, int(state.get("power") or 0)-int(state.get("troop_power") or 0))
+    except (TypeError,ValueError): return None
+
+def _facility_filter(rows, mode="vulnerables"):
+    rows=[r for r in (rows or []) if isinstance(r,dict)]
+    if mode=="vulnerables": return [r for r in rows if r.get("is_vulnerable") or r.get("state")=="vulnerable"]
+    if mode=="nivel": return sorted(rows,key=lambda r:_int0(r.get("level")),reverse=True)
+    if mode=="dueno": return sorted(rows,key=lambda r:str(((r.get("owner") or {}).get("abbr") if isinstance(r.get("owner"),dict) else "") or "ZZZ"))
+    if mode=="timers": return sorted(rows,key=lambda r:_int0(r.get("vulnerable_until") or r.get("protected_until") or r.get("ends_at") or r.get("timer")) or 10**18)
+    return rows
 
 
 def _hive_summary(rows):
@@ -6854,6 +6919,37 @@ class _StateMenuView(discord.ui.View):
                 sel.callback = self._on_open_alliance
                 self.add_item(sel)
 
+        if page == "events" and ctx.get("event_list"):
+            opts=[]
+            for r in ctx["event_list"][:25]:
+                val=f"{r.get('slug')}|{r.get('date_key')}"
+                opts.append(discord.SelectOption(label=_event_label(r)[:100],value=val[:100],description=str(r.get('date_key') or '')[:100],default=(val==ctx.get('event_key'))))
+            if opts:
+                sel=discord.ui.Select(placeholder="Open an event",options=opts,row=2);sel.callback=self._on_event;self.add_item(sel)
+            boards=ctx.get("event_boards") or []
+            if boards:
+                sel=discord.ui.Select(placeholder="Open event board",row=3,options=[discord.SelectOption(label=str(b)[:100],value=str(b)[:100],default=(str(b)==ctx.get('event_board','overall'))) for b in boards[:25]]);sel.callback=self._on_event_board;self.add_item(sel)
+        if page == "transfers":
+            months=ctx.get("transfer_months") or []
+            if months:
+                sel=discord.ui.Select(placeholder="Open transfer month",row=2,options=[discord.SelectOption(label=str(r.get('name') or r.get('month'))[:100],value=str(r.get('month'))[:100],default=(str(r.get('month'))==str(ctx.get('transfer_month')))) for r in months[:25] if r.get('month')]);sel.callback=self._on_transfer_month;self.add_item(sel)
+            for label,val in (("Entraron","in"),("Salieron","out"),("Grupo","group")):
+                b=discord.ui.Button(label=label,style=(discord.ButtonStyle.primary if ctx.get('transfer_dir','in')==val else discord.ButtonStyle.secondary),row=3);b.callback=self._make_transfer_dir(val);self.add_item(b)
+        if page == "facilities":
+            for label,val in (("Vulnerables","vulnerables"),("Nivel","nivel"),("Dueño","dueno"),("Timers","timers")):
+                b=discord.ui.Button(label=label,style=(discord.ButtonStyle.primary if ctx.get('facility_filter','vulnerables')==val else discord.ButtonStyle.secondary),row=2);b.callback=self._make_facility_filter(val);self.add_item(b)
+    async def _on_event(self, interaction):
+        self.ctx['event_key']=interaction.data['values'][0];self.ctx.pop('event_data',None);self.ctx['event_board']='overall';await self.cog._estado_show(interaction,self,'events')
+    async def _on_event_board(self, interaction):
+        self.ctx['event_board']=interaction.data['values'][0];await self.cog._estado_show(interaction,self,'events')
+    async def _on_transfer_month(self, interaction):
+        self.ctx['transfer_month']=interaction.data['values'][0];self.ctx.pop('transfer_data',None);self.ctx.pop('transfer_group_data',None);await self.cog._estado_show(interaction,self,'transfers')
+    def _make_transfer_dir(self,val):
+        async def _cb(interaction): self.ctx['transfer_dir']=val;await self.cog._estado_show(interaction,self,'transfers')
+        return _cb
+    def _make_facility_filter(self,val):
+        async def _cb(interaction): self.ctx['facility_filter']=val;await self.cog._estado_show(interaction,self,'facilities')
+        return _cb
     async def _on_select(self, interaction: discord.Interaction):
         await self.cog._estado_show(
             interaction, self, interaction.data["values"][0])
@@ -6937,6 +7033,7 @@ class _AllianceMenuView(discord.ui.View):
                 row=2)
             b.callback = self._make(action)
             self.add_item(b)
+        ev=discord.ui.Button(label="Eventos",style=(discord.ButtonStyle.primary if page=="events" else discord.ButtonStyle.secondary),row=4 if page in ("members","hive") else 3);ev.callback=self._make("events");self.add_item(ev)
         if page in ("members", "hive"):
             total_rows = (len(actx.get("hive_rows") or [])
                           if page == "hive" else len(roster))
@@ -7768,6 +7865,84 @@ class TkaOracle(commands.Cog):
                                       "no lo da la API gratis;",
                                       "no se inventa."])]
                 title = "Furnace history"
+            elif page == "events":
+                if "event_list" not in ctx:
+                    st,data=await self._get(f"/states/{kid}/event-scores",{"max_age":86400})
+                    ctx["event_list"]=_event_rows(data) if st==200 else []
+                events=ctx.get("event_list") or []
+                if events and not ctx.get("event_key"):
+                    r=events[0];ctx["event_key"]=f"{r.get('slug')}|{r.get('date_key')}"
+                rows=[];meta={}
+                if ctx.get("event_key") and "|" in ctx["event_key"]:
+                    slug,date_key=ctx["event_key"].split("|",1)
+                    if ctx.get("event_data_key")!=ctx["event_key"]:
+                        st,data=await self._get(f"/states/{kid}/event-scores/{slug}/{date_key}",{"max_age":86400})
+                        ctx["event_data"]=data if st==200 and isinstance(data,dict) else {};ctx["event_data_key"]=ctx["event_key"]
+                    meta=ctx.get("event_data") or {};ctx["event_boards"]=meta.get("available_boards") or [b.get("key") for b in meta.get("boards") or [] if isinstance(b,dict)]
+                    rows,boardmeta=_event_board_rows(meta,ctx.get("event_board","overall"))
+                snap=meta.get("snapshot") or {}
+                lines=[f"**State {kid} — Eventos gratis**"]
+                if meta: lines.append(f"**{meta.get('title') or _event_label(meta)}** · tablero {ctx.get('event_board','overall')}")
+                for r in rows[:15]: lines.append(f"`#{r.get('rank','—')}` **{_event_player_line(r)}** · {_num(r.get('score'))}")
+                if not rows: lines.append("Sin leaderboard capturado para ese evento.")
+                lines.append(f"Snapshot: {snap.get('captured_at','—')} · {snap.get('minutes_before_end','—')} min antes del final · final={snap.get('is_final_result','—')}")
+                lines.append("Top 100: si falta alguien, no es cero; puntos tras snapshot no entran.")
+                content="\n".join(lines)[:1950]
+                sections=[("Event leaderboard",[(r.get('rank'),_event_player_line(r),_num(r.get('score'))) for r in rows[:5]]),("Eventos",[_event_label(r) for r in events[:5]] or ["Sin eventos"]),("Snapshot",[f"Capturado: {snap.get('captured_at','—')}",f"Antes del final: {snap.get('minutes_before_end','—')} min",f"Resultado final: {snap.get('is_final_result','—')}","Top 100, ausencia ≠ cero"])]
+                title="Eventos"
+            elif page == "government":
+                if "appointments" not in ctx:
+                    st,data=await self._get(f"/states/{kid}/appointments",{"wait":5})
+                    ctx["appointments"]=data if st==200 and isinstance(data,dict) else {}
+                data=ctx.get("appointments") or {};seats=_appointment_rows(data)
+                lines=[f"**State {kid} — Gobierno real**"]
+                for label,seat in seats:
+                    pl=seat.get("player") if isinstance(seat.get("player"),dict) else None
+                    who=(f"[{pl.get('alliance_abbr')}] {pl.get('nick_name')} · {_power(pl.get('power'))} · {_furnace(pl.get('furnace_level'))}" if pl else "vacío")
+                    lines.append(f"**{seat.get('title') or label}:** {who}")
+                lines.append(f"Actualizado: {data.get('updated_at','—')} · fresh={data.get('fresh','—')} · copia máx. 30 min si no leyó en vivo.")
+                content="\n".join(lines)[:1950]
+                def seat_rows(kind): return [(i+1,str(seat.get('title') or kind),str((seat.get('player') or {}).get('nick_name') or 'vacío')) for i,(lab,seat) in enumerate(seats) if lab==kind][:5]
+                sections=[("Presidente",seat_rows("Presidente")),("Ministros",seat_rows("Ministro")),("Castigos",seat_rows("Castigo")),("Frescura",[f"updated_at: {data.get('updated_at','—')}",f"fresh: {data.get('fresh','—')}","No reemplaza apartar ministros"])]
+                title="Gobierno"
+            elif page == "transfers":
+                if "transfer_months" not in ctx:
+                    st,data=await self._get(f"/states/{kid}/transfers",{"max_age":86400})
+                    ctx["transfer_months"]=_event_rows(data) if st==200 else []
+                    # _event_rows no conoce transfers; corregir forma documentada
+                    if st==200 and isinstance(data,dict) and isinstance(data.get("transfers"),list): ctx["transfer_months"]=data["transfers"]
+                months=ctx.get("transfer_months") or []
+                month=ctx.get("transfer_month") or (months[0].get("month") if months else "latest");ctx["transfer_month"]=month
+                if ctx.get("transfer_data_month")!=month:
+                    st,data=await self._get(f"/states/{kid}/transfers/{month}",{"max_age":3600})
+                    ctx["transfer_data"]=data if st==200 and isinstance(data,dict) else {};ctx["transfer_data_month"]=month
+                data=ctx.get("transfer_data") or {};direction=ctx.get("transfer_dir","in");rows=[]
+                if direction=="group":
+                    group=(data.get("group") or {}).get("group")
+                    if group and ctx.get("transfer_group_key")!=(month,group):
+                        st,gdata=await self._get(f"/transfers/{month}/groups/{group}",{"max_age":3600})
+                        ctx["transfer_group_data"]=gdata if st==200 and isinstance(gdata,dict) else {};ctx["transfer_group_key"]=(month,group)
+                    gdata=ctx.get("transfer_group_data") or {}
+                    rows=_transfer_rows(gdata,"in")+_transfer_rows(gdata,"out") or _event_rows(gdata)
+                    rows=sorted(rows,key=lambda r:_int0(r.get("power")),reverse=True)
+                else: rows=_transfer_rows(data,direction)
+                totals=data.get("totals") or {}
+                lines=[f"**State {kid} — Transfers {month} · {direction}**",f"Entraron {totals.get('in','—')} ({_power(totals.get('power_in'))}) · Salieron {totals.get('out','—')} ({_power(totals.get('power_out'))}) · Neto {totals.get('net','—')}"]
+                for r in rows[:15]: lines.append(f"**{r.get('nick_name') or '?'}** · {_power(r.get('power'))} · {_furnace(r.get('furnace_level'))} · S{r.get('from_state','—')}→S{r.get('to_state','—')}")
+                if not rows: lines.append("Sin movimientos registrados en esta vista.")
+                lines.append("Durante transferencia solo entra lo ya detectado; no fuerza escaneo completo.")
+                content="\n".join(lines)[:1950]
+                sections=[("Transfers",[(i+1,str(r.get('nick_name') or '?'),_power(r.get('power'))) for i,r in enumerate(rows[:5])]),("Totales",[f"In: {totals.get('in','—')} · {_power(totals.get('power_in'))}",f"Out: {totals.get('out','—')} · {_power(totals.get('power_out'))}",f"Neto: {totals.get('net','—')}",f"Grupo: {(data.get('group') or {}).get('group','—')}"]),("Meses",[str(r.get('name') or r.get('month')) for r in months[:5]])]
+                title="Transfers"
+            elif page == "facilities":
+                mode=ctx.get("facility_filter","vulnerables");rows=_facility_filter(ctx.get("facilities"),mode)
+                lines=[f"**State {kid} — Instalaciones · {mode} ({len(rows)})**"]
+                for f in rows[:15]:
+                    owner=f.get("owner") or {};abbr=owner.get("abbr") if isinstance(owner,dict) else None
+                    lines.append(f"**{f.get('name') or f.get('type') or 'Instalación'}** Nv.{f.get('level','—')} · [{abbr or '—'}] · ({f.get('x')},{f.get('y')}) · {f.get('state','—')}")
+                content="\n".join(lines)[:1950]
+                sections=[("Instalaciones",[(i+1,str(f.get('name') or f.get('type') or 'Instalación'),f"Nv.{f.get('level','—')}") for i,f in enumerate(rows[:5])]),("Filtros",["Vulnerables","Nivel","Dueño","Timers","Datos facilities gratis"])]
+                title="Instalaciones"
             else:  # activity
                 s = ctx.get("state") or {}
                 sections = [
@@ -8004,7 +8179,29 @@ class TkaOracle(commands.Cog):
                 render_state_page_card, kid,
                 f"[{tag}] {name} Members"[:48], sections)
         else:
-            if page == "boards":
+            if page == "events":
+                # Event Scores de alianza: miembros actuales en el tablero.
+                if "event_list" not in actx:
+                    st,data=await self._get(f"/states/{kid}/event-scores",{"max_age":86400})
+                    actx["event_list"]=_event_rows(data) if st==200 else []
+                events=actx.get("event_list") or [];rows=[];meta={}
+                aid=info.get("aid") or info.get("alliance_id")
+                if events and aid:
+                    ev=events[0];slug=ev.get("slug");date_key=ev.get("date_key")
+                    if actx.get("event_data_key")!=(aid,slug,date_key):
+                        st,data=await self._get(f"/alliances/{aid}/event-scores/{slug}/{date_key}",{"max_age":86400})
+                        actx["event_data"]=data if st==200 and isinstance(data,dict) else {};actx["event_data_key"]=(aid,slug,date_key)
+                    meta=actx.get("event_data") or {};rows,_bm=_event_board_rows(meta,"overall")
+                lines=[f"**[{tag}] {name} — Eventos gratis**"]
+                if meta: lines.append(f"**{meta.get('title') or _event_label(meta)}**")
+                for r in rows[:15]: lines.append(f"`#{r.get('rank','—')}` **{_event_player_line(r)}** · {_num(r.get('score'))}")
+                if not aid: lines.append("La API no dio aid de esta alianza; no invento el tablero.")
+                elif not rows: lines.append("Ningún miembro actual aparece en el top 100 capturado; ausencia ≠ cero.")
+                lines.append("Snapshot antes del final; top 100.")
+                content="\n".join(lines)[:1950]
+                sections=[("Eventos alianza",[(r.get('rank'),_event_player_line(r),_num(r.get('score'))) for r in rows[:5]]),("Eventos",[_event_label(r) for r in events[:5]] or ["Sin eventos"]),("Nota",["Miembros actuales en tablero","Snapshot, no siempre final","Top 100"])]
+                title=f"[{tag}] {name} Eventos"
+            elif page == "boards":
                 sections = [
                     ("Power", top_rows("power", "power", "total_power",
                                        "score")),
@@ -8147,7 +8344,7 @@ class TkaOracle(commands.Cog):
                 hive_mode=("list" if view.hive_mode == "map" else "map"))
             return
         if action in ("overview", "members", "boards", "activity",
-                      "joined", "furnace", "hive"):
+                      "joined", "furnace", "hive", "events"):
             await interaction.response.defer()
             await self._alliance_show(interaction, actx, action)
             return
@@ -9069,6 +9266,13 @@ class TkaOracle(commands.Cog):
                     _redemption_summary, fid)
                 return await asyncio.to_thread(
                     render_redemptions_card, name, summary, avatar)
+            if page == "events":
+                if "event_scores" not in ctx:
+                    st,data=await self._get(f"/players/{fid}/event-scores",{"limit":50,"max_age":86400})
+                    ctx["event_scores"]=_event_rows(data) if st==200 else []
+                rows=ctx.get("event_scores") or []
+                sections=[("Event Scores",[(r.get('rank'),_event_label(r),_num(r.get('score'))) for r in rows[:5]]),("Historial",[f"{_event_label(r)} · #{r.get('rank','—')} · {_num(r.get('score'))}" for r in rows[:5]] or ["Sin eventos en top 100"]),("Nota",["Snapshot antes del final","Top 100; ausencia ≠ cero","Officer/Armament/Brothers/King"])]
+                return await asyncio.to_thread(render_state_page_card,p.get("kid") or "—",f"{name} Eventos"[:48],sections)
             if page == "map":
                 return await asyncio.to_thread(
                     render_location_card, p, ctx["data"], fid, avatar)
@@ -9174,6 +9378,7 @@ class TkaOracle(commands.Cog):
             ctx["fid"], refresh=True)
         if status == 200 and isinstance(data, dict):
             ctx["data"], ctx["stats_data"] = data, stats_data
+            ctx.pop("event_scores", None)
             ctx["player"] = _player_from(data)
             avatar = await self._player_avatar_bytes(
                 ctx["player"], data, ctx["fid"])
@@ -9356,13 +9561,15 @@ class TkaOracle(commands.Cog):
     # a 5%-95% y marcada como ESTIMACIÓN. Un lado sin equipo o sin
     # héroes sale como "Sin datos", nunca inventado.
 
-    @app_commands.command(name="comparar", description="Compara dos jugadores lado a lado: equipo, héroes y ventaja estimada.")
+    @app_commands.command(name="comparar", description="Compara 2 a 4 jugadores lado a lado: poder, horno, kills, héroes y ventaja estimada.")
     @app_commands.describe(
         jugador1="Nombre (si está en TKA/ZUO/tka) o FID del primer jugador",
         jugador2="Nombre (si está en TKA/ZUO/tka) o FID del segundo jugador",
+        jugador3="Opcional: tercer jugador (nombre o FID)",
+        jugador4="Opcional: cuarto jugador (nombre o FID)",
     )
     @_always_reply
-    async def comparar(self, interaction: discord.Interaction, jugador1: str, jugador2: str):
+    async def comparar(self, interaction: discord.Interaction, jugador1: str, jugador2: str, jugador3: str | None = None, jugador4: str | None = None):
         await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
         try:
@@ -9380,6 +9587,35 @@ class TkaOracle(commands.Cog):
                     _t(lang, "sim_same_x"),
                     lang,
                 ))
+                return
+            extras=[x for x in (jugador3,jugador4) if x]
+            if extras:
+                fids=[fid1,fid2]
+                for raw in extras:
+                    fx,errx,_nx=await self._resolve_fid(raw,lang)
+                    if errx:
+                        await self._send(interaction,_error_embed(_t(lang,"err_not_found_t"),errx,lang));return
+                    if fx not in fids: fids.append(fx)
+                results=await asyncio.gather(*(self._get(f"/players/{fx}",{"include":"base,heroes,chief_gear,troops,ranks","max_age":3600}) for fx in fids))
+                players=[]
+                for fx,(st,data) in zip(fids,results):
+                    if st!=200 or not isinstance(data,dict):
+                        await self._send(interaction,self._api_error(st,_t(lang,"what_player",fid=fx),lang));return
+                    players.append((fx,_player_from(data),data))
+                # Eventos recientes opcionales, sin bloquear comparación si fallan.
+                ev_results=await asyncio.gather(*(self._get(f"/players/{fx}/event-scores",{"limit":3,"max_age":86400}) for fx in fids),return_exceptions=True)
+                embed=_card(f"Comparación {len(players)} jugadores",lang=lang)
+                for (fx,pl,data),ev in zip(players,ev_results):
+                    score=_score_player(pl,data,"jugador",None,lang)
+                    evrows=_event_rows(ev[1]) if isinstance(ev,tuple) and ev[0]==200 else []
+                    evtxt="; ".join(f"{_event_label(r)} #{r.get('rank','—')}" for r in evrows[:2]) or "sin top100"
+                    heroes=_parse_heroes(pl)
+                    embed.add_field(name=f"{pl.get('nick_name') or fx} · S{pl.get('kid','—')}",value=f"Poder {_power(pl.get('power'))} · Kills {_power(pl.get('kills'))}\nHorno {_furnace(pl.get('furnace_level'))} · Héroes {len(heroes)}\nScore est. {score['total']:.2f} · Eventos: {evtxt}",inline=False)
+                embed.description="Comparación gratis con último escaneo; score es estimación, no resultado del juego."
+                await self._send(interaction,embed)
+                sections=[(str(pl.get('nick_name') or fx),[f"Poder {_power(pl.get('power'))}",f"Kills {_power(pl.get('kills'))}",f"Horno {_furnace(pl.get('furnace_level'))}",f"Héroes {len(_parse_heroes(pl))}"]) for fx,pl,data in players]
+                png=await asyncio.to_thread(render_state_page_card,players[0][1].get('kid') or '—',f"Comparar {len(players)}",sections)
+                if png: await self._send_file(interaction,png,"comparar-multi.png",f"Comparación de {len(players)} jugadores • Whiteout Stats gratis")
                 return
             # Las dos consultas en paralelo, como /simular.
             (st1, d1), (st2, d2) = await asyncio.gather(
@@ -9465,6 +9701,37 @@ class TkaOracle(commands.Cog):
     @comparar.autocomplete("jugador2")
     async def _comparar_autocomplete2(self, interaction: discord.Interaction, current: str):
         return await self._jugador_autocomplete(interaction, current)
+
+    @comparar.autocomplete("jugador3")
+    async def _comparar_autocomplete3(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    @comparar.autocomplete("jugador4")
+    async def _comparar_autocomplete4(self, interaction: discord.Interaction, current: str):
+        return await self._jugador_autocomplete(interaction, current)
+
+    @app_commands.command(name="estado-comparar", description="Compara 2 a 4 estados: poder, poder sin tropas, activos, alianzas y kills.")
+    @app_commands.describe(estado1="Primer estado",estado2="Segundo estado",estado3="Opcional: tercer estado",estado4="Opcional: cuarto estado")
+    @_always_reply
+    async def estado_comparar(self, interaction: discord.Interaction, estado1: int, estado2: int, estado3: int | None = None, estado4: int | None = None):
+        await interaction.response.defer(thinking=True)
+        kids=[]
+        for k in (estado1,estado2,estado3,estado4):
+            if k and k not in kids: kids.append(k)
+        results=await asyncio.gather(*(self._get(f"/states/{k}",{"max_age":3600}) for k in kids))
+        states=[]
+        for k,(st,data) in zip(kids,results):
+            if st!=200 or not isinstance(data,dict):
+                await self._send(interaction,self._api_error(st,f"el estado {k}"));return
+            states.append((k,data.get("state") if isinstance(data.get("state"),dict) else data))
+        embed=_card(f"Comparación de estados ({len(states)})")
+        embed.description="Poder sin tropas = poder total − troop_power (cálculo TKA desde totales API gratis)."
+        for k,stt in sorted(states,key=lambda x:_state_no_troop_power(x[1]) or 0,reverse=True):
+            embed.add_field(name=f"State {k}",value=f"Poder {_power(stt.get('power'))} · Sin tropas {_power(_state_no_troop_power(stt))}\nActivos 7/14/30: {_num(stt.get('active_7d'))}/{_num(stt.get('active_14d'))}/{_num(stt.get('active_30d'))}\nAlianzas {_num(stt.get('alliance_count'))} · Kills {_power(stt.get('kills'))} · Salud {stt.get('health','—')}",inline=False)
+        await self._send(interaction,embed)
+        sections=[(f"State {k}",[f"Poder {_power(stt.get('power'))}",f"Sin tropas {_power(_state_no_troop_power(stt))}",f"Activos30 {_num(stt.get('active_30d'))}",f"Alianzas {_num(stt.get('alliance_count'))}",f"Kills {_power(stt.get('kills'))}"]) for k,stt in states]
+        png=await asyncio.to_thread(render_state_page_card,kids[0],"Comparar estados",sections)
+        if png: await self._send_file(interaction,png,"comparar-estados.png","Comparación de estados • poder sin tropas calculado gratis")
 
     # -- /namewatch --
 
