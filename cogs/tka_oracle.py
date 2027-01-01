@@ -4275,9 +4275,112 @@ def render_svs_castle_card(battle, perspective=None):
     _tablas_footer(d,W,H,"Historial verificado TKA · tiempos de control, no puntos")
     import io; buf=io.BytesIO(); img.save(buf,format="PNG"); return buf.getvalue()
 
+# --- Preparación SvS: historial verificado --------------------------------
+SVS_PREP_SOURCE = ("Historial verificado TKA (WoS Oracle, revisado "
+                   "2027-01-01; scores 30 dic 2026 13:19 UTC); "
+                   "Whiteout Stats gratis no da prep en vivo completa")
+SVS_PREP_SEASONS = (
+    {"season":48,"kid":2087,"opponent":2412,"day":5,"days_total":5,
+     "left":2273931940,"right":4405178816,"exact":True,
+     "period":"28 dic 2026 00:00 → 2 ene 2027 10:00 UTC",
+     "note":"S2087 va atrás por 2.13B; promedio día terminado 887.7M.",
+     "days":(
+       {"label":"I","left":1170000000,"right":2150000000,"left_text":"1.17B","right_text":"2.15B","status":"S2412 LED","margin":"+986.48M","period":"28 dic 00:00 → 29 dic 00:00 UTC"},
+       {"label":"II","left":608740000,"right":1620000000,"left_text":"608.74M","right_text":"1.62B","status":"S2412 LED","margin":"+1.02B","period":"29 dic 00:00 → 30 dic 00:00 UTC"},
+       {"label":"III","left":498530000,"right":627090000,"left_text":"498.53M","right_text":"627.09M","status":"PARTIAL READ","margin":"+128.56M","period":"30 dic 00:00 → 31 dic 00:00 UTC"},
+       {"label":"IV","left":None,"right":None,"status":"NOT CAPTURED","period":"31 dic 00:00 → 1 ene 00:00 UTC"},
+       {"label":"V","left":None,"right":None,"status":"LIVE","period":"1 ene 00:00 → 2 ene 10:00 UTC · 34h"},
+     )},
+    {"season":47,"kid":2087,"opponent":2162,"left":6250000000,"right":6340000000,"exact":False,"period":"Temporada 47 · total registrado","note":"Total aproximado verificado; desglose por día no capturado.","days":()},
+    {"season":46,"kid":2087,"opponent":1978,"left":6130000000,"right":2370000000,"exact":False,"period":"Temporada 46 · total registrado","note":"Total aproximado verificado; desglose por día no capturado.","days":()},
+    {"season":45,"kid":2087,"opponent":2151,"left":3400000000,"right":1310000000,"exact":False,"period":"Temporada 45 · total registrado","note":"Total aproximado verificado; desglose por día no capturado.","days":()},
+)
+def _svs_prep_seasons(kid):
+    return [dict(x) for x in SVS_PREP_SEASONS if x["kid"]==kid]
+def _prep_short(v):
+    if v is None: return "—"
+    return f"{v/1e9:.2f}B" if abs(v)>=1e9 else f"{v/1e6:.2f}M"
+def render_svs_prep_card(season):
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    kid,opp=int(season["kid"]),int(season["opponent"])
+    left,right=int(season["left"]),int(season["right"]); total=left+right or 1
+    lp=round(left*100/total); rp=100-lp; lead=abs(right-left)
+    W,H=1600,1620; img=Image.new("RGB",(W,H),(5,5,8)); d=_arena_bg(img,W,H)
+    d.text((56,42),f"SVS · SEASON {season['season']}",font=_chief_card_font(27,True),fill=(255,176,0))
+    d.text((56,80),"Puntos de preparación",font=_chief_card_font(64,True),fill="white")
+    daytxt=f"Day {season.get('day','—')} of {season.get('days_total','—')}" if season.get('day') else "Historial de temporada"
+    d.text((56,156),daytxt,font=_chief_card_font(32,True),fill=(210,210,215))
+    d.rounded_rectangle([1240,70,1544,140],radius=35,outline=(255,122,0),width=4)
+    d.text((1392,90),"TKA BOT",font=_chief_card_font(31,True),fill=(255,176,0),anchor="ma")
+    for x,state,val,align in ((56,kid,left,"la"),(1544,opp,right,"ra")):
+        d.text((x,218),f"S{state}",font=_chief_card_font(42,True),fill=(255,176,0) if state==kid else "white",anchor=align)
+        d.text((x,268),_prep_short(val),font=_chief_card_font(88,True),fill=(255,122,0) if state==kid else "white",anchor=align)
+        exact=f"{val:,} points" if season.get("exact") else f"≈ {_prep_short(val)} points"
+        d.text((x,370),exact,font=_chief_card_font(29,True),fill=(215,215,220),anchor=align)
+    d.text((800,292),"VS",font=_chief_card_font(36,True),fill=(190,190,198),anchor="ma")
+    leader=opp if right>left else kid
+    d.rounded_rectangle([1120,414,1544,466],radius=26,fill=(255,122,0))
+    d.text((1332,426),f"LEADING +{_prep_short(lead)}",font=_chief_card_font(27,True),fill=(15,10,5),anchor="ma")
+    d.text((56,488),f"{lp}%",font=_chief_card_font(36,True),fill=(255,176,0))
+    d.text((1544,488),f"{rp}%",font=_chief_card_font(36,True),fill="white",anchor="ra")
+    bx,bw=220,1160; lw=int(bw*left/total)
+    d.rounded_rectangle([bx,496,bx+bw,528],radius=16,fill=(225,225,232))
+    d.rounded_rectangle([bx,496,bx+lw,528],radius=16,fill=(255,122,0))
+    d.text((56,552),f"S{leader} lidera por {lead:,} puntos." if season.get("exact") else f"S{leader} lideró por ≈{_prep_short(lead)} puntos.",font=_chief_card_font(34,True),fill="white")
+    d.text((56,600),f"Prep: {season.get('period','—')}",font=_chief_card_font(28,True),fill=(205,205,212))
+    d.text((56,640),_fit_text(d,season.get("note",""),_chief_card_font(28,True),1488),font=_chief_card_font(28,True),fill=(255,226,196))
+    d.line([(56,692),(1544,692)],fill=(255,122,0,140),width=3)
+    d.text((56,716),"DAY BY DAY",font=_chief_card_font(29,True),fill=(255,176,0))
+    d.text((1544,716),"Puntos de ese día · UTC",font=_chief_card_font(25,True),fill=(200,200,208),anchor="ra")
+    days=list(season.get("days") or ())
+    if not days:
+        d.rounded_rectangle([56,770,1544,900],radius=24,fill=(24,24,30,235),outline=(255,122,0),width=3)
+        d.text((800,812),"Desglose por día no capturado en la fuente verificada",font=_chief_card_font(34,True),fill="white",anchor="ma")
+        d.text((800,862),"No se inventan días ni top personal/alianza.",font=_chief_card_font(28,True),fill=(255,226,196),anchor="ma")
+    for i,row in enumerate(days):
+        y=766+i*104
+        d.rounded_rectangle([56,y,150,y+72],radius=18,fill=(255,122,0) if row.get("status")=="LIVE" else (42,42,52),outline=(255,176,0),width=3)
+        d.text((103,y+18),row["label"],font=_chief_card_font(32,True),fill=(15,10,5) if row.get("status")=="LIVE" else "white",anchor="ma")
+        if row.get("left") is None:
+            d.text((190,y+8),"—",font=_chief_card_font(36,True),fill="white")
+        else:
+            d.text((190,y+2),row.get("left_text") or _prep_short(row["left"]),font=_chief_card_font(36,True),fill=(255,176,0))
+            d.text((1110,y+2),row.get("right_text") or _prep_short(row["right"]),font=_chief_card_font(36,True),fill="white",anchor="ra")
+            bx2,bw2=190,920; lw2=int(bw2*row["left"]/(row["left"]+row["right"]))
+            d.rounded_rectangle([bx2,y+52,bx2+bw2,y+68],radius=8,fill=(225,225,232))
+            d.rounded_rectangle([bx2,y+52,bx2+lw2,y+68],radius=8,fill=(255,122,0))
+        status=str(row.get("status") or "")
+        d.rounded_rectangle([1160,y+4,1544,y+52],radius=24,outline=(255,176,0),width=3)
+        d.text((1352,y+14),status,font=_chief_card_font(23,True),fill=(255,226,196),anchor="ma")
+        d.text((190,y+76),row.get("period",""),font=_chief_card_font(22,True),fill=(180,180,188))
+        if row.get("margin"): d.text((1110,y+76),row["margin"],font=_chief_card_font(22,True),fill=(255,176,0),anchor="ra")
+    my=1360
+    d.line([(56,my-24),(1544,my-24)],fill=(255,122,0,140),width=3)
+    d.text((56,my),"MOMENTUM",font=_chief_card_font(28,True),fill=(255,176,0))
+    d.text((1544,my),"Barras: margen del día · Línea: ventaja acumulada",font=_chief_card_font(24,True),fill=(200,200,208),anchor="ra")
+    pts=[]; cum=0
+    for i,row in enumerate(days):
+        x=250+i*300
+        if row.get("left") is not None:
+            margin=row["right"]-row["left"]; cum+=margin
+            h=max(18,min(70,int(abs(margin)/12000000)))
+            d.rounded_rectangle([x-70,my+126-h,x+70,my+126],radius=12,fill=(255,122,0))
+            pts.append((x,my+126-min(72,int(cum/30000000))))
+        d.text((x,my+138),row["label"],font=_chief_card_font(25,True),fill=(200,200,208),anchor="ma")
+    if len(pts)>1: d.line(pts,fill="white",width=4)
+    for x,y in pts: d.ellipse([x-8,y-8,x+8,y+8],fill="white")
+    if not days: d.text((800,my+54),"Sin momentum: no hay desglose diario capturado",font=_chief_card_font(28,True),fill=(200,200,208),anchor="ma")
+    _tablas_footer(d,W,H,"Historial verificado TKA · no es prep en vivo")
+    import io; buf=io.BytesIO(); img.save(buf,format="PNG"); return buf.getvalue()
+
+
 STATE_MENU_PAGES = (
     ("overview", "Overview", "Resumen del estado"),
     ("svs", "State vs State", "Historial SvS/rey gratis"),
+    ("prep", "Preparación SvS", "Puntos prep verificados por temporada"),
     ("boards", "Boards", "Tableros gratis del estado"),
     ("alliances", "Alliances", "Top alianzas poder/kills"),
     ("furnace", "Furnace", "Top horno del estado"),
@@ -7397,6 +7500,15 @@ class _StateMenuView(discord.ui.View):
                                       (f"Abrir S{battle['opponent']}", "open_opponent")):
                     b = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, row=3)
                     b.callback = self._make_svs_action(action); self.add_item(b)
+        if page == "prep":
+            seasons=_svs_prep_seasons(ctx["kid"])
+            if seasons:
+                current=int(ctx.get("prep_season") or seasons[0]["season"])
+                opts=[discord.SelectOption(label=f"Season {x['season']} · vs S{x['opponent']}",value=str(x["season"]),description=f"{_prep_short(x['left'])} vs {_prep_short(x['right'])}",default=x["season"]==current) for x in seasons[:25]]
+                sel=discord.ui.Select(placeholder="Abrir temporada de preparación",options=opts,row=2);sel.callback=self._on_prep_season;self.add_item(sel)
+                season=next((x for x in seasons if x["season"]==current),seasons[0])
+                for label,action in ((f"Abrir S{ctx['kid']}","open_home"),(f"Abrir S{season['opponent']}","open_opponent")):
+                    b=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=3);b.callback=self._make_prep_action(action);self.add_item(b)
         if page == "events" and ctx.get("event_list"):
             opts=[]
             for r in ctx["event_list"][:25]:
@@ -7435,6 +7547,16 @@ class _StateMenuView(discord.ui.View):
             else:
                 target = self.ctx["kid"] if action == "open_home" else current["opponent"]
                 await self.cog._estado_open_state(interaction, self, target)
+        return _cb
+    async def _on_prep_season(self, interaction):
+        self.ctx["prep_season"]=int(interaction.data["values"][0])
+        await self.cog._estado_show(interaction,self,"prep")
+    def _make_prep_action(self,action):
+        async def _cb(interaction):
+            seasons=_svs_prep_seasons(self.ctx["kid"])
+            season=next((x for x in seasons if x["season"]==int(self.ctx.get("prep_season") or seasons[0]["season"])),seasons[0])
+            target=self.ctx["kid"] if action=="open_home" else season["opponent"]
+            await self.cog._estado_open_state(interaction,self,target)
         return _cb
     async def _on_event(self, interaction):
         self.ctx['event_key']=interaction.data['values'][0];self.ctx.pop('event_data',None);self.ctx['event_board']='overall';await self.cog._estado_show(interaction,self,'events')
@@ -8335,6 +8457,19 @@ class TkaOracle(commands.Cog):
                     ("The Labyrinth", _state_top_lines(lab)),
                     ("Transfer Score", _state_top_lines(mig))]
                 title = "Boards"
+            elif page == "prep":
+                seasons=_svs_prep_seasons(kid)
+                if seasons:
+                    season=next((x for x in seasons if x["season"]==int(ctx.get("prep_season") or seasons[0]["season"])),seasons[0])
+                    ctx["prep_season"]=season["season"]
+                    png=await asyncio.to_thread(render_svs_prep_card,season)
+                    name=f"estado-prep-{kid}-s{season['season']}.png"
+                    content=(f"State **{kid}** • Preparación SvS Season {season['season']}\nFuente: {SVS_PREP_SOURCE}.")
+                    import io
+                    await interaction.edit_original_response(content=content,attachments=[discord.File(io.BytesIO(png),filename=name)],view=_StateMenuView(self,ctx,page,alliance_page=alliance_page,board_key=ctx.get("board_key")))
+                    return
+                sections=[("Preparación SvS",["Sin historial verificado","para este estado todavía;","no se inventan puntos."])]
+                title="Preparación SvS"
             elif page == "svs":
                 battles = _svs_castle_battles(kid, ctx.get("history"))
                 if battles:
@@ -8556,7 +8691,7 @@ class TkaOracle(commands.Cog):
     async def _estado_open_state(self, interaction, view, target_kid):
         """Abre otro estado en el mismo mensaje reutilizando datos gratis."""
         await interaction.response.defer()
-        if int(target_kid) == int(view.ctx["kid"]):
+        if int(target_kid) == int(view.ctx["kid"]) and view.ctx.get("state"):
             await self._estado_show(interaction, view, "overview"); return
         status, data = await self._get(f"/states/{target_kid}")
         if status != 200 or not isinstance(data, dict):
@@ -9154,6 +9289,13 @@ class TkaOracle(commands.Cog):
     async def prep(self, interaction: discord.Interaction, kid: int = DEFAULT_KID):
         await interaction.response.defer(thinking=True)
         lang = self._lang(interaction)
+        seasons=_svs_prep_seasons(kid)
+        if seasons:
+            season=seasons[0]; png=await asyncio.to_thread(render_svs_prep_card,season)
+            ctx={"kid":kid,"lang":lang,"prep_season":season["season"],"boards_cache":{}}
+            import io
+            await interaction.edit_original_response(content=f"State **{kid}** • Preparación SvS Season {season['season']}\nFuente: {SVS_PREP_SOURCE}.",attachments=[discord.File(io.BytesIO(png),filename=f"estado-prep-{kid}-s{season['season']}.png")],view=_StateMenuView(self,ctx,"prep"))
+            return
         # Las dos llamadas son independientes, así que van EN PARALELO
         # (asyncio.gather) en vez de una tras otra: eso recorta la espera
         # casi a la mitad cuando la API tarda segundos por llamada.

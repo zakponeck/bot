@@ -66,12 +66,12 @@ def test_state_map_png_instalaciones():
 def test_state_menu_botones():
     view = _StateMenuView(cog=None, ctx={"kid": 2087}, page="map")
     assert [o.label for o in view.children[0].options] == [
-        "Overview", "State vs State", "Boards", "Alliances", "Furnace",
+        "Overview", "State vs State", "Preparación SvS", "Boards", "Alliances", "Furnace",
         "Furnace history", "Activity", "Eventos", "Gobierno",
         "Transfers", "Instalaciones", "Historial"]
     assert [b.label for b in view.children[1:]] == ["State info", "State map", "Top 100 web", "Compare web"]
     assert [p[0] for p in STATE_MENU_PAGES] == [
-        "overview", "svs", "boards", "alliances", "furnace",
+        "overview", "svs", "prep", "boards", "alliances", "furnace",
         "furnace_history", "activity", "events", "government",
         "transfers", "facilities", "history"]
 
