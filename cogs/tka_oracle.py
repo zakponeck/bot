@@ -3980,6 +3980,9 @@ def _alliances_page_text(kid, rows, page=0):
     return "\n".join(lines), page, total_pages
 
 
+STATE_CARD_SAFE_MARGIN = 96
+
+
 def render_state_card(state, alliance_rows=None, player_rows=None,
                       king=None) -> bytes | None:
     """State info estilo Oracle para CUALQUIER estado, naranja TKA.
@@ -3995,19 +3998,26 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
     s = state if isinstance(state, dict) else {}
     kid = s.get("kid", "—")
     W, H = 1600, 900
+    # Discord puede recortar visualmente los bordes de la vista previa:
+    # todo el contenido vive dentro de una zona segura amplia.
+    margin = STATE_CARD_SAFE_MARGIN
+    content_w = W - margin * 2
     img = Image.new("RGB", (W, H), (5, 5, 8))
     d = _arena_bg(img, W, H)
     # Escudo de estado dibujado con el número.
-    d.rounded_rectangle([56, 48, 216, 208], radius=36,
+    d.rounded_rectangle([margin, 48, margin + 150, 198], radius=34,
                         fill=(52, 30, 10), outline=(255, 122, 0), width=5)
-    d.text((136, 82), "STATE", font=_chief_card_font(26, True),
+    d.text((margin + 75, 78), "STATE", font=_chief_card_font(24, True),
            fill=(255, 176, 0), anchor="ma")
-    _ks = 58 if len(str(kid)) <= 3 else 44
-    d.text((136, 122), str(kid), font=_chief_card_font(_ks, True),
+    _ks = 54 if len(str(kid)) <= 3 else 42
+    d.text((margin + 75, 116), str(kid), font=_chief_card_font(_ks, True),
            fill="white", anchor="ma")
     name = s.get("name") or f"State {kid}"
-    d.text((248, 56), _fit_text(d, str(name), _chief_card_font(64, True), 900),
-           font=_chief_card_font(64, True), fill="white")
+    title_x = margin + 182
+    d.text((title_x, 56),
+           _fit_text(d, str(name), _chief_card_font(58, True),
+                     W - margin - title_x),
+           font=_chief_card_font(58, True), fill="white")
     age = s.get("age_days")
     sub = f"State {kid}"
     if age is not None:
@@ -4016,9 +4026,12 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
         sub += f"  •  desde {s['opened_on']}"
     if king and king.get("name"):
         sub += f"  •  Rey/Presidente: {king['name']}"
-    d.text((248, 140), _fit_text(d, sub, _chief_card_font(30, True), 1280),
-           font=_chief_card_font(30, True), fill=(255, 226, 196))
-    d.line([(56, 238), (W - 56, 238)], fill=(255, 122, 0, 140), width=3)
+    d.text((title_x, 140),
+           _fit_text(d, sub, _chief_card_font(28, True),
+                     W - margin - title_x),
+           font=_chief_card_font(28, True), fill=(255, 226, 196))
+    d.line([(margin, 238), (W - margin, 238)],
+           fill=(255, 122, 0, 140), width=3)
     stats = [
         ("PLAYERS", _num(s.get("player_count"))),
         ("ACTIVE 30D", _num(s.get("active_30d", s.get("active_players")))),
@@ -4027,13 +4040,15 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
         ("KILLS", _power(s.get("kills"))),
         ("AVG POWER", _power(s.get("avg_power"))),
     ]
+    stat_w = content_w // len(stats)
     for i, (label, value) in enumerate(stats):
-        x = 56 + i * 252
-        d.text((x, 268), label, font=_chief_card_font(23, True),
-               fill=(255, 176, 0))
-        size = 52 if len(str(value)) <= 6 else 42
+        x = margin + i * stat_w
+        d.text((x, 268),
+               _fit_text(d, label, _chief_card_font(21, True), stat_w - 18),
+               font=_chief_card_font(21, True), fill=(255, 176, 0))
+        size = 46 if len(str(value)) <= 6 else 38
         d.text((x, 310), _fit_text(d, str(value),
-               _chief_card_font(size, True), 238),
+               _chief_card_font(size, True), stat_w - 18),
                font=_chief_card_font(size, True), fill="white")
     health = s.get("health")
     extra = []
@@ -4046,31 +4061,45 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
     if s.get("power_gain_7d") is not None:
         extra.append(f"Poder +7d: {_power(s['power_gain_7d'])}")
     if extra:
-        d.text((56, 408), _fit_text(d, "  •  ".join(extra),
-               _chief_card_font(27, True), 1480),
-               font=_chief_card_font(27, True), fill=(255, 176, 0))
+        d.text((margin, 408), _fit_text(d, "  •  ".join(extra),
+               _chief_card_font(25, True), content_w),
+               font=_chief_card_font(25, True), fill=(255, 176, 0))
+    panel_gap = 32
+    panel_w = (content_w - panel_gap) // 2
     for col, (title, rows) in enumerate(
             (("TOP ALLIANCES", alliance_rows), ("TOP PLAYERS", player_rows))):
-        x = 56 + col * 760
-        d.rounded_rectangle([x, 462, x + 720, 806], radius=24,
+        x = margin + col * (panel_w + panel_gap)
+        d.rounded_rectangle([x, 462, x + panel_w, 790], radius=24,
                             fill=(12, 10, 10, 232),
                             outline=(255, 122, 0), width=3)
-        d.text((x + 28, 484), title, font=_chief_card_font(27, True),
+        d.text((x + 32, 484), title, font=_chief_card_font(26, True),
                fill=(255, 176, 0))
         lines = _state_top_lines(rows)
         if not lines:
-            d.text((x + 28, 540), "Sin datos", font=_chief_card_font(30, True),
-                   fill=(160, 140, 120))
+            d.text((x + 32, 540), "Sin datos",
+                   font=_chief_card_font(28, True), fill=(160, 140, 120))
         for j, (rank, label, score) in enumerate(lines):
-            y = 534 + j * 54
-            d.text((x + 28, y), f"#{rank}", font=_chief_card_font(30, True),
-                   fill=(255, 122, 0))
-            d.text((x + 104, y),
-                   _fit_text(d, label, _chief_card_font(30, True), 400),
-                   font=_chief_card_font(30, True), fill="white")
-            d.text((x + 692, y), score, font=_chief_card_font(30, True),
+            y = 532 + j * 50
+            score_font = _chief_card_font(28, True)
+            score_w = d.textlength(str(score), font=score_font)
+            label_x = x + 96
+            label_w = max(80, panel_w - 96 - 32 - score_w - 24)
+            d.text((x + 32, y), f"#{rank}",
+                   font=_chief_card_font(28, True), fill=(255, 122, 0))
+            d.text((label_x, y),
+                   _fit_text(d, label, _chief_card_font(28, True), label_w),
+                   font=_chief_card_font(28, True), fill="white")
+            d.text((x + panel_w - 32, y), score, font=score_font,
                    fill=(255, 226, 196), anchor="ra")
-    _tablas_footer(d, W, H, "Whiteout Stats gratis • cualquier estado • sin pago")
+    # Pie dentro de la misma zona segura; el helper general usa 56 px y
+    # quedaba pegado al marco inferior en la vista previa de Discord.
+    d.text((margin, H - 72), "TKA BOT",
+           font=_chief_card_font(23, True), fill=(255, 176, 0))
+    footer = "Whiteout Stats gratis • cualquier estado • sin pago"
+    d.text((W - margin, H - 72),
+           _fit_text(d, footer, _chief_card_font(21, True), 760),
+           font=_chief_card_font(21, True), fill=(255, 226, 196),
+           anchor="ra")
     import io
     buf = io.BytesIO()
     img.save(buf, format="PNG")

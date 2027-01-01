@@ -4,7 +4,8 @@ import io
 from PIL import Image
 
 from cogs.tka_oracle import (
-    ALLIANCE_MENU_PAGES, STATE_MENU_PAGES, _AllianceMenuView,
+    ALLIANCE_MENU_PAGES, STATE_CARD_SAFE_MARGIN, STATE_MENU_PAGES,
+    _AllianceMenuView,
     _StateMenuView, _alliance_rows_merged, _alliances_page_text,
     _hive_list_text, _hive_summary, render_hive_map_card,
     render_state_card, render_state_map_card, render_state_page_card)
@@ -26,6 +27,34 @@ def test_state_info_png_naranja():
     img = Image.open(io.BytesIO(png)).convert("RGB")
     assert img.size == (1600, 900)
     assert any(px[0] > 150 and px[0] > px[1] + 40 for px in img.resize((160, 90)).getdata())
+
+
+def test_state_info_contenido_en_zona_segura(monkeypatch):
+    """Regresión Discord: STATE/AVG POWER/Top Players no tocan bordes."""
+    from PIL import ImageDraw
+
+    import cogs.tka_oracle as oracle
+
+    monkeypatch.setattr(
+        oracle, "_arena_bg",
+        lambda img, W, H: ImageDraw.Draw(img, "RGBA"))
+    state = dict(STATE, name="State 2087 Con Nombre Extremadamente Largo",
+                 player_count=882, active_30d=554, alliance_count=376,
+                 power=300_810_000_000, kills=9_740_000_000,
+                 avg_power=341_000_000, age_days=775,
+                 opened_on="2024-11-17")
+    alliances = [{"abbr": "TKA", "name": "TheKingsAssemble",
+                  "score": 72_520_000_000}]
+    players = [{"nick_name": "JugadorConNombreExtremadamenteLargo123",
+                "score": 1_270_000_000}]
+    png = render_state_card(state, alliances, players,
+                            {"name": "Presidente Con Nombre Largo"})
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    bbox = img.point(lambda px: 255 if px > 12 else 0).getbbox()
+    assert STATE_CARD_SAFE_MARGIN >= 88
+    assert bbox[0] >= STATE_CARD_SAFE_MARGIN
+    assert bbox[2] <= img.width - STATE_CARD_SAFE_MARGIN + 1
+    assert bbox[3] <= img.height - 40
 
 
 def test_state_map_png_instalaciones():
