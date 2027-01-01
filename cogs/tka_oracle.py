@@ -4077,6 +4077,175 @@ def render_state_card(state, alliance_rows=None, player_rows=None,
     return buf.getvalue()
 
 
+
+# --- Batallas del castillo SvS: historial propio verificado ---------------
+# Whiteout Stats gratis (/states/{kid}/svs/history) confirma rival/resultado,
+# pero no publica tiempos de control por alianza. Por eso TKA guarda una
+# semilla verificada (Oracle/WoS Guru revisados el 2027-01-01) y el parser
+# acepta campos futuros castle_alliances/control_times si la API los agrega.
+# Para registrar una batalla nueva basta añadir un dict con el mismo formato;
+# nunca se inventan alianzas/tiempos que la fuente no haya mostrado.
+SVS_CASTLE_SOURCE = ("Historial verificado TKA (Oracle/WoS Guru, "
+                     "revisado 2027-01-01); Whiteout Stats gratis no "
+                     "publica tiempos por alianza")
+SVS_CASTLE_BATTLES = (
+    {"id": "2026-12-05-2162", "date": "2026-12-05", "kid": 2087,
+     "opponent": 2162, "result": "Perdimos el castillo",
+     "left_label": "DERROTA", "right_label": "CONQUISTÓ",
+     "alliances": (
+         {"tag": "GJT", "name": "GJT", "kid": 2162, "seconds": 13603},
+         {"tag": "TKA", "name": "TheKingsAssemble", "kid": 2087, "seconds": 798},
+         {"tag": "HTR", "name": "HUNTERS", "kid": 2087, "seconds": 289},
+     )},
+    {"id": "2026-11-07-1978", "date": "2026-11-07", "kid": 2087,
+     "opponent": 1978, "result": "2087 conquistó",
+     "left_label": "CONQUISTÓ", "right_label": "PERDIÓ",
+     "alliances": (
+         {"tag": "HTR", "name": "HUNTERS", "kid": 2087, "seconds": 9670},
+         {"tag": "TKA", "name": "TheKingsAssemble", "kid": 2087, "seconds": 1726},
+         {"tag": "S1978", "name": "Mejor tiempo rival registrado", "kid": 1978, "seconds": 2280},
+     )},
+    {"id": "2026-10-10-2151", "date": "2026-10-10", "kid": 2087,
+     "opponent": 2151, "result": "2087 conquistó",
+     "left_label": "CONQUISTÓ", "right_label": "PERDIÓ",
+     "alliances": (
+         {"tag": "HTR", "name": "HUNTERS", "kid": 2087, "seconds": 13580},
+         {"tag": "TKA", "name": "TheKingsAssemble", "kid": 2087, "seconds": 600},
+         {"tag": "S2151", "name": "Mejor tiempo rival registrado", "kid": 2151, "seconds": 2038},
+     )},
+    {"id": "2026-09-12-2008", "date": "2026-09-12", "kid": 2087,
+     "opponent": 2008, "result": "S2008 defendió · 2087 repelido",
+     "left_label": "REPELIDO", "right_label": "DEFENDIÓ",
+     "alliances": (
+         {"tag": "OMG", "name": "2008", "kid": 2008, "seconds": 13587},
+         {"tag": "TKA", "name": "TheKingsAssemble", "kid": 2087, "seconds": 1844},
+         {"tag": "HTR", "name": "HUNTERS", "kid": 2087, "seconds": 1672},
+         {"tag": "CAT", "name": "CatGang", "kid": 2008, "seconds": 889},
+     )},
+)
+
+def _svs_seconds(value):
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    text = str(value or "").strip()
+    if text.isdigit():
+        return int(text)
+    parts = text.split(":")
+    if len(parts) == 3 and all(x.isdigit() for x in parts):
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+    return 0
+
+def _svs_hms(seconds):
+    seconds = max(0, int(seconds or 0))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+def _svs_castle_battles(kid, history=None):
+    """Semilla verificada + campos futuros de la API, sin inventar datos."""
+    battles = [dict(b) for b in SVS_CASTLE_BATTLES if b["kid"] == kid]
+    seen = {b["id"] for b in battles}
+    for row in ((history or {}).get("svs") or []):
+        if not isinstance(row, dict):
+            continue
+        raw = row.get("castle_alliances") or row.get("control_times") or []
+        opponent = row.get("opponent_kid") or row.get("opponent")
+        date = str(row.get("date") or row.get("battle_date") or "")[:10]
+        if not raw or not opponent or not date:
+            continue
+        alliances = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            seconds = _svs_seconds(item.get("seconds") or item.get("control_seconds") or item.get("hold_time") or item.get("time"))
+            if seconds:
+                alliances.append({
+                    "tag": str(item.get("tag") or item.get("abbr") or "?")[:12],
+                    "name": str(item.get("name") or item.get("tag") or "?"),
+                    "kid": int(item.get("kid") or item.get("state") or kid),
+                    "seconds": seconds})
+        bid = f"{date}-{opponent}"
+        if alliances and bid not in seen:
+            battles.append({"id": bid, "date": date, "kid": kid,
+                            "opponent": int(opponent),
+                            "result": str(row.get("castle") or "Resultado registrado"),
+                            "left_label": "CASTILLO", "right_label": "CASTILLO",
+                            "alliances": tuple(alliances)})
+            seen.add(bid)
+    return sorted(battles, key=lambda b: b["date"], reverse=True)
+
+def render_svs_castle_card(battle, perspective=None):
+    """Tarjeta naranja/negro de batalla del castillo, estilo TKA propio."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    kid = int(battle["kid"]); opponent = int(battle["opponent"])
+    perspective = int(perspective or kid)
+    left, right = (kid, opponent) if perspective == kid else (opponent, kid)
+    rows = sorted(battle.get("alliances") or (), key=lambda r: -r["seconds"])
+    def best(state):
+        own = [r for r in rows if int(r["kid"]) == state]
+        return max(own, key=lambda r: r["seconds"]) if own else {"tag": "—", "name": "Sin dato", "seconds": 0}
+    lb, rb = best(left), best(right)
+    winner = rows[0] if rows else {"tag": "—", "seconds": 0}
+    W, H = 1600, 1080
+    img = Image.new("RGB", (W, H), (5, 5, 8)); d = _arena_bg(img, W, H)
+    d.text((56, 42), "TKA BOT  •  HISTORIAL VERIFICADO", font=_chief_card_font(27, True), fill=(255,176,0))
+    d.text((56, 82), "BATALLA DEL CASTILLO SUNFIRE", font=_chief_card_font(43, True), fill=(255,122,0))
+    d.text((56, 132), f"S{left}  vs  S{right}", font=_chief_card_font(76, True), fill="white")
+    d.rounded_rectangle([1240, 92, 1544, 162], radius=35, outline=(255,122,0), width=4)
+    d.text((1392, 112), "HISTORIAL", font=_chief_card_font(31, True), fill=(255,176,0), anchor="ma")
+    months = ("ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic")
+    try:
+        y,m,day = battle["date"].split("-"); date_text = f"{int(day)} {months[int(m)-1]} {y}"
+    except Exception:
+        date_text = battle["date"]
+    d.text((56, 224), f"{date_text}  •  {battle['result']}", font=_chief_card_font(31, True), fill=(210,210,215))
+    labels = {kid: battle.get("left_label","CASTILLO"), opponent: battle.get("right_label","CASTILLO")}
+    for x, state, row in ((56,left,lb),(902,right,rb)):
+        d.rounded_rectangle([x,286,x+642,486], radius=28, fill=(28,18,8,235), outline=(255,122,0), width=4)
+        d.text((x+34,316), f"S{state}", font=_chief_card_font(44,True), fill=(255,176,0) if state==kid else "white")
+        label = labels.get(state,"CASTILLO")
+        tw = d.textlength(label, font=_chief_card_font(25,True)) + 42
+        d.rounded_rectangle([x+212,312,x+212+tw,362], radius=25, fill=(255,122,0) if state==kid else (235,235,240))
+        d.text((x+212+tw/2,323), label, font=_chief_card_font(25,True), fill=(15,10,5), anchor="ma")
+        d.text((x+34,374), _svs_hms(row["seconds"]), font=_chief_card_font(72,True), fill="white")
+        d.text((x+34,452), _fit_text(d, f"[{row['tag']}] mejor alianza · {row['name']}", _chief_card_font(25,True), 570), font=_chief_card_font(25,True), fill=(225,225,230))
+    d.text((800,350), "VS", font=_chief_card_font(38,True), fill=(190,190,198), anchor="ma")
+    d.text((800,402), "meta 2:30:00", font=_chief_card_font(25,True), fill=(190,190,198), anchor="ma")
+    d.text((56,526), "CONTROL DEL CASTILLO", font=_chief_card_font(30,True), fill=(255,176,0))
+    total = sum(r["seconds"] for r in rows) or 1
+    colors = [(255,122,0),(255,190,70),(225,225,232),(120,120,132),(255,90,40),(190,150,90)]
+    x = 56
+    for i,row in enumerate(rows):
+        width = max(54, int(1488 * row["seconds"] / total))
+        if i == len(rows)-1: width = 1544-x
+        d.rounded_rectangle([x,568,x+width,622], radius=18, fill=colors[i % len(colors)])
+        if width > 92:
+            d.text((x+width/2,580), row["tag"], font=_chief_card_font(27,True), fill=(15,10,5), anchor="ma")
+        x += width
+    over = winner["seconds"] - 9000
+    note = (f"[{winner['tag']}] superó la meta por +{_svs_hms(over)}" if over > 0 else f"[{winner['tag']}] ganó por mayor tiempo acumulado")
+    d.text((56,640), note, font=_chief_card_font(27,True), fill=(220,220,226))
+    d.text((1544,640), f"{left}  vs  {right}", font=_chief_card_font(27,True), fill=(255,176,0), anchor="ra")
+    d.text((56,692), f"TIEMPO DE CONTROL · {len(rows)} ALIANZAS", font=_chief_card_font(30,True), fill=(255,176,0))
+    max_seconds = max((r["seconds"] for r in rows), default=1)
+    for i,row in enumerate(rows[:5]):
+        y = 738 + i*52
+        d.rounded_rectangle([56,y,1544,y+42], radius=14, fill=(24,24,30,235))
+        d.rectangle([56,y,66,y+42], fill=colors[i % len(colors)])
+        d.text((84,y+6), row["tag"], font=_chief_card_font(27,True), fill=(255,122,0) if row["tag"]=="TKA" else "white")
+        d.text((250,y+7), _fit_text(d,row["name"],_chief_card_font(25,True),330), font=_chief_card_font(25,True), fill=(215,215,220))
+        d.rounded_rectangle([610,y+6,730,y+36], radius=15, fill=(55,55,64))
+        d.text((670,y+9), f"S{row['kid']}", font=_chief_card_font(21,True), fill="white", anchor="ma")
+        d.rounded_rectangle([770,y+15,1210,y+27], radius=6, fill=(55,55,64))
+        d.rounded_rectangle([770,y+15,770+max(12,int(440*row["seconds"]/max_seconds)),y+27], radius=6, fill=colors[i % len(colors)])
+        if i == 0:
+            d.rounded_rectangle([1230,y+5,1365,y+37], radius=16, outline=(235,235,240), width=2)
+            d.text((1297,y+9), "GANADOR", font=_chief_card_font(20,True), fill="white", anchor="ma")
+        d.text((1520,y+5), _svs_hms(row["seconds"]), font=_chief_card_font(29,True), fill="white", anchor="ra")
+    _tablas_footer(d,W,H,"Historial verificado TKA · tiempos de control, no puntos")
+    import io; buf=io.BytesIO(); img.save(buf,format="PNG"); return buf.getvalue()
+
 STATE_MENU_PAGES = (
     ("overview", "Overview", "Resumen del estado"),
     ("svs", "State vs State", "Historial SvS/rey gratis"),
@@ -7181,6 +7350,24 @@ class _StateMenuView(discord.ui.View):
                 sel.callback = self._on_open_alliance
                 self.add_item(sel)
 
+        if page == "svs":
+            battles = _svs_castle_battles(ctx["kid"], ctx.get("history"))
+            if battles:
+                current = ctx.get("svs_battle_id") or battles[0]["id"]
+                opts = [discord.SelectOption(
+                    label=f"{b['date']} · vs S{b['opponent']} · {b['result']}"[:100],
+                    value=b["id"], default=(b["id"] == current)) for b in battles[:25]]
+                sel = discord.ui.Select(placeholder="Abrir batalla del castillo", options=opts, row=2)
+                sel.callback = self._on_svs_battle; self.add_item(sel)
+                battle = next((b for b in battles if b["id"] == current), battles[0])
+                perspective = int(ctx.get("svs_perspective") or ctx["kid"])
+                other = battle["opponent"] if perspective == ctx["kid"] else ctx["kid"]
+                for label, action in (("Última batalla", "latest"),
+                                      (f"Ver como S{other}", "perspective"),
+                                      (f"Abrir S{ctx['kid']}", "open_home"),
+                                      (f"Abrir S{battle['opponent']}", "open_opponent")):
+                    b = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, row=3)
+                    b.callback = self._make_svs_action(action); self.add_item(b)
         if page == "events" and ctx.get("event_list"):
             opts=[]
             for r in ctx["event_list"][:25]:
@@ -7200,6 +7387,26 @@ class _StateMenuView(discord.ui.View):
         if page == "facilities":
             for label,val in (("Vulnerables","vulnerables"),("Nivel","nivel"),("Dueño","dueno"),("Timers","timers")):
                 b=discord.ui.Button(label=label,style=(discord.ButtonStyle.primary if ctx.get('facility_filter','vulnerables')==val else discord.ButtonStyle.secondary),row=2);b.callback=self._make_facility_filter(val);self.add_item(b)
+    async def _on_svs_battle(self, interaction):
+        self.ctx["svs_battle_id"] = interaction.data["values"][0]
+        self.ctx["svs_perspective"] = self.ctx["kid"]
+        await self.cog._estado_show(interaction, self, "svs")
+    def _make_svs_action(self, action):
+        async def _cb(interaction):
+            battles = _svs_castle_battles(self.ctx["kid"], self.ctx.get("history"))
+            if not battles:
+                await interaction.response.send_message("Sin batallas verificadas para este estado.", ephemeral=True); return
+            current = next((b for b in battles if b["id"] == self.ctx.get("svs_battle_id")), battles[0])
+            if action == "latest":
+                self.ctx["svs_battle_id"] = battles[0]["id"]; self.ctx["svs_perspective"] = self.ctx["kid"]
+                await self.cog._estado_show(interaction, self, "svs")
+            elif action == "perspective":
+                self.ctx["svs_perspective"] = current["opponent"] if int(self.ctx.get("svs_perspective") or self.ctx["kid"]) == self.ctx["kid"] else self.ctx["kid"]
+                await self.cog._estado_show(interaction, self, "svs")
+            else:
+                target = self.ctx["kid"] if action == "open_home" else current["opponent"]
+                await self.cog._estado_open_state(interaction, self, target)
+        return _cb
     async def _on_event(self, interaction):
         self.ctx['event_key']=interaction.data['values'][0];self.ctx.pop('event_data',None);self.ctx['event_board']='overall';await self.cog._estado_show(interaction,self,'events')
     async def _on_event_board(self, interaction):
@@ -8100,19 +8307,26 @@ class TkaOracle(commands.Cog):
                     ("Transfer Score", _state_top_lines(mig))]
                 title = "Boards"
             elif page == "svs":
+                battles = _svs_castle_battles(kid, ctx.get("history"))
+                if battles:
+                    battle = next((b for b in battles if b["id"] == ctx.get("svs_battle_id")), battles[0])
+                    ctx["svs_battle_id"] = battle["id"]
+                    png = await asyncio.to_thread(render_svs_castle_card, battle, ctx.get("svs_perspective") or kid)
+                    name = f"estado-svs-castillo-{kid}-{battle['date']}.png"
+                    content = (f"State **{kid}** • Batalla del castillo SvS\n"
+                               f"Fuente: {SVS_CASTLE_SOURCE}.")
+                    import io
+                    file = discord.File(io.BytesIO(png), filename=name)
+                    await interaction.edit_original_response(content=content, attachments=[file], view=_StateMenuView(self, ctx, page, alliance_page=alliance_page, board_key=ctx.get("board_key")))
+                    return
                 rows = ((ctx.get("history") or {}).get("svs") or [])
                 lines = []
                 for r in rows[:8]:
                     if isinstance(r, dict):
                         king = (r.get("king") or {}).get("name", "—")
-                        lines.append(
-                            f"SvS {r.get('season', '—')} vs "
-                            f"S{r.get('opponent_kid', r.get('opponent', '—'))}"
-                            f" • Rey: {king}")
+                        lines.append(f"SvS {r.get('season', '—')} vs S{r.get('opponent_kid', r.get('opponent', '—'))} • Rey: {king}")
                 sections = [("State vs State (historial gratis)", lines),
-                            ("Nota", ["MMR, probabilidades y Prep:",
-                                      "datos de Oracle/Frosty de pago;",
-                                      "no se inventan."])]
+                            ("Nota", ["Sin tiempos de control verificados", "para este estado todavía;", "no se inventan."])]
                 title = "State vs State"
             elif page == "alliances":
                 if not ctx.get("alliance_full"):
@@ -8309,6 +8523,29 @@ class TkaOracle(commands.Cog):
             view=_StateMenuView(self, ctx, page,
                                 alliance_page=alliance_page,
                                 board_key=ctx.get("board_key")))
+
+    async def _estado_open_state(self, interaction, view, target_kid):
+        """Abre otro estado en el mismo mensaje reutilizando datos gratis."""
+        await interaction.response.defer()
+        if int(target_kid) == int(view.ctx["kid"]):
+            await self._estado_show(interaction, view, "overview"); return
+        status, data = await self._get(f"/states/{target_kid}")
+        if status != 200 or not isinstance(data, dict):
+            await interaction.followup.send(f"No pude leer el estado {target_kid} ahora (API gratis).", ephemeral=True); return
+        state = data.get("state") if isinstance(data.get("state"), dict) else data
+        (ap_st, ap), (pp_st, pp), (h_st, hist), (f_st, fac) = await asyncio.gather(
+            self._get(f"/states/{target_kid}/ranks", {"board": "alliance_power", "limit": 10}),
+            self._get(f"/states/{target_kid}/ranks", {"board": "personal_power", "limit": 10}),
+            self._get(f"/states/{target_kid}/svs/history"),
+            self._get(f"/states/{target_kid}/facilities"))
+        ctx = {"kid": int(target_kid), "state": state, "lang": view.ctx.get("lang", "es"),
+               "alliance_rows": _rows_from(ap) if ap_st == 200 else [],
+               "player_rows": _rows_from(pp) if pp_st == 200 else [],
+               "king": _latest_king(hist) if h_st == 200 else {},
+               "facilities": ((fac.get("facilities") or []) if f_st == 200 and isinstance(fac, dict) else []),
+               "history": hist if h_st == 200 else None, "boards_cache": {}}
+        view.ctx = ctx
+        await self._estado_show(interaction, view, "overview")
 
     async def _estado_open_alliance(self, interaction, view, tag):
         """Open an alliance: tarjeta de alianza en el mismo mensaje."""
