@@ -7554,6 +7554,11 @@ class _StateMenuView(discord.ui.View):
     def _make_prep_action(self,action):
         async def _cb(interaction):
             seasons=_svs_prep_seasons(self.ctx["kid"])
+            if not seasons:
+                await interaction.response.send_message(
+                    "Sin temporadas de preparación verificadas para este estado.",
+                    ephemeral=True)
+                return
             season=next((x for x in seasons if x["season"]==int(self.ctx.get("prep_season") or seasons[0]["season"])),seasons[0])
             target=self.ctx["kid"] if action=="open_home" else season["opponent"]
             await self.cog._estado_open_state(interaction,self,target)
@@ -8406,7 +8411,11 @@ class TkaOracle(commands.Cog):
 
     async def _estado_show(self, interaction, view, page,
                            alliance_page=0, board_key=None):
-        await interaction.response.defer()
+        # _estado_open_state ya difiere para avisar "Abriendo S…";
+        # un segundo defer() truena con InteractionResponded y la
+        # tarjeta nunca cambia (bug botón Abrir S2151 en prep).
+        if not interaction.response.is_done():
+            await interaction.response.defer()
         ctx = view.ctx
         kid = ctx["kid"]
         content = f"State **{kid}** • Whiteout Stats gratis"
@@ -8690,12 +8699,29 @@ class TkaOracle(commands.Cog):
 
     async def _estado_open_state(self, interaction, view, target_kid):
         """Abre otro estado en el mismo mensaje reutilizando datos gratis."""
-        await interaction.response.defer()
+        if not interaction.response.is_done():
+            await interaction.response.defer()
+        # Respuesta visible inmediata: sin esto, mientras la API
+        # responde la tarjeta anterior parece que el botón no hizo nada.
+        try:
+            await interaction.edit_original_response(
+                content=f"⏳ Abriendo **S{target_kid}**…")
+        except Exception:
+            logger.exception("TKA Oracle: aviso Abriendo S%s falló",
+                             target_kid)
         if int(target_kid) == int(view.ctx["kid"]) and view.ctx.get("state"):
             await self._estado_show(interaction, view, "overview"); return
         status, data = await self._get(f"/states/{target_kid}")
         if status != 200 or not isinstance(data, dict):
-            await interaction.followup.send(f"No pude leer el estado {target_kid} ahora (API gratis).", ephemeral=True); return
+            try:
+                await interaction.edit_original_response(
+                    content=(f"⚠️ No pude leer el estado **{target_kid}** "
+                             "ahora (API gratis). Toca el botón otra vez."))
+            except Exception:
+                await interaction.followup.send(
+                    f"No pude leer el estado {target_kid} ahora (API gratis).",
+                    ephemeral=True)
+            return
         state = data.get("state") if isinstance(data.get("state"), dict) else data
         (ap_st, ap), (pp_st, pp), (h_st, hist), (f_st, fac) = await asyncio.gather(
             self._get(f"/states/{target_kid}/ranks", {"board": "alliance_power", "limit": 10}),
