@@ -95,6 +95,8 @@ MAPA = {
              "Prep SvS: puntos de preparación del estado."),
     "estado-comparar": ("estado", "comparar",
                       "Compara 2 a 4 estados, con poder sin tropas."),
+    "oracle-tablas": ("estado", "tablas-oracle",
+                    "Tablas Oracle: matchups, rankings, faceoff y prep rating."),
     "svs-historial": ("estado", "svs",
                       "Historial SvS gratis: prep, castillo, rivales y rey."),
     # --- /alianza ---

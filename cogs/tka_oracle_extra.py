@@ -3,7 +3,7 @@
 Solo usa la API gratuita de Whiteout Stats (a traves del cog TkaOracle,
 que ya guarda llave/cache/limites) y datos locales del propio bot.
 No incluye funciones de pago: eventos/matchups/prep en vivo (Frosty),
-chat mundial, prep-rating, coronas por jugador ni imagen de isla.
+chat mundial, coronas por jugador ni imagen de isla. Prep-rating solo snapshot verificado.
 """
 import asyncio
 import os
@@ -225,6 +225,58 @@ def _extra_db():
               "(id,enabled,estado,types) VALUES (1,0,2087,"
               "'gobierno,transfers,eventos,instalaciones')")
     return c
+
+
+# --- Tablas Oracle verificadas (historial propio, sin datos de pago) ---
+SVS_TABLE_ROWS = (
+    {"season":48,"date":"2027-01-02","opponent":2412,"prep":"2.27B vs 4.41B (snapshot día 5)","castle":"Pendiente","detail":"Prep revisada 2027-01-01; scores Oracle de 2026-12-30"},
+    {"season":47,"date":"2026-12-05","opponent":2162,"prep":"6.25B vs 6.34B","castle":"Perdido","detail":"TKA 0:13:18 · GJT 3:46:43"},
+    {"season":46,"date":"2026-11-07","opponent":1978,"prep":"6.13B vs 2.37B","castle":"Ganado","detail":"HTR 2:41:10 · TKA 0:28:46"},
+    {"season":45,"date":"2026-10-10","opponent":2151,"prep":"3.40B vs 1.31B","castle":"Ganado","detail":"HTR 3:46:20 · TKA 0:10:00"},
+    {"season":44,"date":"2026-09-12","opponent":2008,"prep":"Sin dato verificado","castle":"Perdido","detail":"TKA 0:30:44 · OMG 3:46:27"},
+)
+PREP_RATING_SNAPSHOT_2087 = {
+    "rating":74.6,"tier":"Diamond","rank":"687/3,891","rated":216,
+    "components":(("Output",76.7),("Depth",88.7),("Commitment",70.6),
+                  ("Discipline",62.4),("Results",67.8)),
+    "note":"Snapshot Oracle revisado 2027-01-01, temporada final 47; no es en vivo ni fórmula TKA."}
+
+def _oracle_table_sections(opcion, estado=2087, rival=0):
+    if estado != 2087:
+        return [("Sin historial verificado",[f"S{estado}: no hay semilla TKA verificada","No se inventan matchups ni rating"])]
+    if opcion == "rankings":
+        rows=[]
+        for r in SVS_TABLE_ROWS:
+            rows.append((r["season"],f"vs S{r['opponent']} · prep",r["prep"].split(" (")[0]))
+        return [("KvK rankings · prep por temporada",rows),
+                ("Castillo",[(r["season"],f"vs S{r['opponent']}",r["castle"]) for r in SVS_TABLE_ROWS])]
+    if opcion == "faceoff":
+        rows=[r for r in SVS_TABLE_ROWS if not rival or r["opponent"]==rival]
+        if not rows:
+            return [("Faceoff",[f"Sin historial verificado 2087 vs S{rival}"])]
+        return [(f"S2087 vs S{r['opponent']} · T{r['season']}",
+                 [f"Fecha {r['date']}",f"Prep {r['prep']}",f"Castillo {r['castle']}",r["detail"]])
+                for r in rows[:4]]
+    if opcion == "prep-rating":
+        d=PREP_RATING_SNAPSHOT_2087
+        return [("Prep Rating S2087",[f"{d['rating']} {d['tier']} · #{d['rank']}",f"{d['rated']} rated",d["note"]]),
+                ("Componentes",[(i+1,k,v) for i,(k,v) in enumerate(d["components"])])]
+    if opcion == "tyrant":
+        return [("Tyrant",["Sin endpoint gratis documentado","No se inventa ubicación ni estado"])]
+    return [("Matchups SvS",[(r["season"],f"{r['date']} vs S{r['opponent']}",r["castle"]) for r in SVS_TABLE_ROWS]),
+            ("Prep",[(r["season"],f"vs S{r['opponent']}",r["prep"].split(" (")[0]) for r in SVS_TABLE_ROWS])]
+
+class _OracleTablesView(discord.ui.View):
+    def __init__(self,cog,estado,rival,opcion):
+        super().__init__(timeout=900);self.cog=cog;self.estado=estado;self.rival=rival
+        for label,val in (("Matchups","matchups"),("Rankings","rankings"),("Faceoff","faceoff"),("Prep Rating","prep-rating"),("Tyrant","tyrant")):
+            b=discord.ui.Button(label=label,style=discord.ButtonStyle.primary if val==opcion else discord.ButtonStyle.secondary,row=0)
+            b.callback=self._make(val);self.add_item(b)
+    def _make(self,val):
+        async def cb(interaction):
+            embed,file=await self.cog._oracle_table_payload(self.estado,self.rival,val)
+            await interaction.response.edit_message(embed=embed,attachments=[file] if file else [],view=_OracleTablesView(self.cog,self.estado,self.rival,val))
+        return cb
 
 
 class _AllianceCompareConfirmView(discord.ui.View):
@@ -725,6 +777,33 @@ class TkaOracleExtra(commands.Cog):
             "Brandon debe aprobar canal privado y cuota calculada "
             "(gobierno/transfers/eventos/instalaciones)."),
             ephemeral=True)
+
+
+    async def _oracle_table_payload(self,estado,rival,opcion):
+        sections=_oracle_table_sections(opcion,estado,rival)
+        title={"matchups":"KvK Matchups","rankings":"KvK Rankings","faceoff":"KvK Faceoff","prep-rating":"Prep Rating","tyrant":"Tyrant"}[opcion]
+        lines=[]
+        for sec,rows in sections:
+            lines.append(f"**{sec}**")
+            for row in rows:
+                lines.append(" · ".join(str(x) for x in row) if isinstance(row,tuple) else str(row))
+        embed=_card(f"{title} — Estado {estado}","\n".join(lines)+"\n\nHistorial verificado TKA/Oracle revisado 2027-01-01; sin datos de pago ni en vivo inventados.")
+        file=None
+        try:
+            from .tka_oracle import render_state_page_card
+            png=await asyncio.to_thread(render_state_page_card,estado,title,sections,"Historial verificado TKA · no en vivo")
+            if png:
+                import io;file=discord.File(io.BytesIO(png),filename="tka-oracle-tabla.png");embed.set_image(url="attachment://tka-oracle-tabla.png")
+        except Exception:
+            pass
+        return embed,file
+
+    @app_commands.command(name="oracle-tablas",description="Tablas Oracle gratis: matchups, rankings, faceoff, prep rating snapshot y tyrant.")
+    @app_commands.choices(opcion=[app_commands.Choice(name=x,value=y) for x,y in (("Matchups","matchups"),("Rankings","rankings"),("Faceoff","faceoff"),("Prep Rating","prep-rating"),("Tyrant","tyrant"))])
+    async def oracle_tablas(self,interaction:discord.Interaction,opcion:str="matchups",estado:int=2087,rival:int=0):
+        await interaction.response.defer(thinking=True)
+        embed,file=await self._oracle_table_payload(estado,rival,opcion)
+        await interaction.followup.send(embed=embed,file=file,view=_OracleTablesView(self,estado,rival,opcion))
 
     @app_commands.command(name="feedback", description="Manda una idea o fallo para TKA bot (queda local).")
     async def feedback(self, interaction: discord.Interaction, texto: str):

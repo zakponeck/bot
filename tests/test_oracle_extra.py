@@ -23,3 +23,13 @@ def test_commands_registered_no_paid_names():
             "casilla", "transferencias", "reclutar", "kvk", "optimizar",
             "reporte", "namewatch-recientes", "tracker", "feedback"} <= names
     assert not any("prep-rating" in n or "chat" in n for n in names)
+
+from cogs.tka_oracle_extra import _oracle_table_sections
+
+def test_oracle_tables_verified_no_invented():
+    assert _oracle_table_sections("matchups")[0][1][0][2] == "Pendiente"
+    assert "74.6" in str(_oracle_table_sections("prep-rating"))
+    assert "Sin endpoint" in str(_oracle_table_sections("tyrant"))
+    assert "Sin historial" in str(_oracle_table_sections("faceoff",2087,9999))
+    names={c.name for c in TkaOracleExtra.__cog_app_commands__}
+    assert "oracle-tablas" in names
