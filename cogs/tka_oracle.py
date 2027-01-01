@@ -10590,6 +10590,31 @@ class TkaOracle(commands.Cog):
         if status != 200 or not isinstance(data, dict):
             await self._send(interaction, self._api_error(status, f"el historial SvS del estado {kid}", lang))
             return
+        battles = _svs_castle_battles(kid, data)
+        if battles:
+            (s_st, s_data), (ap_st, ap), (pp_st, pp), (f_st, fac) = await asyncio.gather(
+                self._get(f"/states/{kid}"),
+                self._get(f"/states/{kid}/ranks", {"board": "alliance_power", "limit": 10}),
+                self._get(f"/states/{kid}/ranks", {"board": "personal_power", "limit": 10}),
+                self._get(f"/states/{kid}/facilities"))
+            state = {}
+            if s_st == 200 and isinstance(s_data, dict):
+                state = s_data.get("state") if isinstance(s_data.get("state"), dict) else s_data
+            ctx = {"kid": kid, "state": state, "lang": lang,
+                   "alliance_rows": _rows_from(ap) if ap_st == 200 else [],
+                   "player_rows": _rows_from(pp) if pp_st == 200 else [],
+                   "king": _latest_king(data),
+                   "facilities": ((fac.get("facilities") or []) if f_st == 200 and isinstance(fac, dict) else []),
+                   "history": data, "boards_cache": {},
+                   "svs_battle_id": battles[0]["id"], "svs_perspective": kid}
+            png = await asyncio.to_thread(render_svs_castle_card, battles[0], kid)
+            if png:
+                await self._send_file(
+                    interaction, png,
+                    f"estado-svs-castillo-{kid}-{battles[0]['date']}.png",
+                    f"State **{kid}** • Batalla del castillo SvS\nFuente: {SVS_CASTLE_SOURCE}.",
+                    view=_StateMenuView(self, ctx, "svs"))
+                return
         embed = _card(f"⚔️ Historial SvS — Estado {kid}", lang=lang)
         _field(embed, "📊 Preparación", f"Ganadas {_num(data.get('prep_won'))} · Perdidas {_num(data.get('prep_lost'))}")
         _field(embed, "🏰 Castillo", f"Tomados {_num(data.get('castle_won'))} · Perdidos {_num(data.get('castle_lost'))} · Retenidos {_num(data.get('castle_held'))}")
